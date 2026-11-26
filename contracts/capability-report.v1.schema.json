@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MayankDew08/edgemason-web/contracts/capability-report.v1.schema.json",
+  "title": "EdgeMason capability report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "agent_version",
+    "collected_at",
+    "device",
+    "os",
+    "cpu",
+    "thermal",
+    "verdict"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "agent_version": { "type": "string" },
+    "collected_at": { "type": "string", "format": "date-time" },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "hostname", "ram_mb", "ram_available_mb", "disk_free_mb"],
+      "properties": {
+        "model": { "type": ["string", "null"] },
+        "hostname": { "type": ["string", "null"] },
+        "ram_mb": { "type": ["integer", "null"], "minimum": 0 },
+        "ram_available_mb": { "type": ["integer", "null"], "minimum": 0 },
+        "disk_free_mb": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version_codename",
+        "pretty_name",
+        "userland_arch",
+        "kernel_arch",
+        "kernel"
+      ],
+      "properties": {
+        "id": { "type": ["string", "null"] },
+        "version_codename": { "type": ["string", "null"] },
+        "pretty_name": { "type": ["string", "null"] },
+        "userland_arch": { "type": ["string", "null"] },
+        "kernel_arch": { "type": ["string", "null"] },
+        "kernel": { "type": ["string", "null"] }
+      }
+    },
+    "cpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cores", "cpu_part", "cpu_architecture", "features"],
+      "properties": {
+        "cores": { "type": ["integer", "null"], "minimum": 0 },
+        "cpu_part": { "type": ["string", "null"] },
+        "cpu_architecture": { "type": ["integer", "null"], "minimum": 0 },
+        "features": { "type": ["array", "null"], "items": { "type": "string" } }
+      }
+    },
+    "thermal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "temp_c",
+        "throttled_now",
+        "throttled_since_boot",
+        "throttled_raw",
+        "source"
+      ],
+      "properties": {
+        "temp_c": { "type": ["number", "null"] },
+        "throttled_now": { "type": ["boolean", "null"] },
+        "throttled_since_boot": { "type": ["boolean", "null"] },
+        "throttled_raw": { "type": ["string", "null"] },
+        "source": { "type": ["string", "null"] }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "findings"],
+      "properties": {
+        "status": { "enum": ["ready", "not_supported"] },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "level", "message", "fix", "detail"],
+            "properties": {
+              "code": { "type": "string" },
+              "level": { "enum": ["blocker", "warning"] },
+              "message": { "type": "string" },
+              "fix": { "type": ["string", "null"] },
+              "detail": { "type": ["string", "null"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

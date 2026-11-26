@@ -1,0 +1,403 @@
+[
+  {
+    "name": "pi5-64-healthy",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 5 Model B Rev 1.0",
+        "hostname": "raspberrypi",
+        "ram_mb": 8064,
+        "ram_available_mb": 7100,
+        "disk_free_mb": 52000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd0b",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp", "asimdhp", "fphp"]
+      },
+      "thermal": {
+        "temp_c": 48.2,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "ready", "codes": [] }
+  },
+  {
+    "name": "pi5-32bit-os",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 5 Model B Rev 1.0",
+        "hostname": "raspberrypi",
+        "ram_mb": 8064,
+        "ram_available_mb": 7100,
+        "disk_free_mb": 52000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "armhf",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd0b",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 48.2,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "not_supported", "codes": ["BLOCK_32BIT_USERLAND"] }
+  },
+  {
+    "name": "pi4-64-no-asimddp",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 4 Model B Rev 1.5",
+        "hostname": "pi4",
+        "ram_mb": 4096,
+        "ram_available_mb": 3500,
+        "disk_free_mb": 40000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd08",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimdhp"]
+      },
+      "thermal": {
+        "temp_c": 51.0,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "ready", "codes": ["WARN_NO_FAST_INT8"] }
+  },
+  {
+    "name": "pi-zero-armv6-32bit-kernel",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi Zero W Rev 1.1",
+        "hostname": "pi-zero",
+        "ram_mb": 512,
+        "ram_available_mb": 400,
+        "disk_free_mb": 2000
+      },
+      "os": {
+        "id": "raspbian",
+        "version_codename": "bookworm",
+        "pretty_name": "Raspberry Pi OS GNU/Linux 12 (bookworm)",
+        "userland_arch": "armhf",
+        "kernel_arch": "armv6l",
+        "kernel": "6.1.21+"
+      },
+      "cpu": {
+        "cores": 1,
+        "cpu_part": "0xb76",
+        "cpu_architecture": 6,
+        "features": ["half", "thumb", "fastmult", "edsp", "vfp"]
+      },
+      "thermal": {
+        "temp_c": null,
+        "throttled_now": null,
+        "throttled_since_boot": null,
+        "throttled_raw": null,
+        "source": null
+      }
+    },
+    "expected": {
+      "status": "not_supported",
+      "codes": ["BLOCK_CPU_NOT_64BIT", "WARN_NO_FAST_INT8", "WARN_LOW_RAM"]
+    }
+  },
+  {
+    "name": "pi3-fully-32bit-kernel",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 3 Model B Rev 1.2",
+        "hostname": "pi3",
+        "ram_mb": 1024,
+        "ram_available_mb": 900,
+        "disk_free_mb": 12000
+      },
+      "os": {
+        "id": "raspbian",
+        "version_codename": "bookworm",
+        "pretty_name": "Raspberry Pi OS GNU/Linux 12 (bookworm)",
+        "userland_arch": "armhf",
+        "kernel_arch": "armv7l",
+        "kernel": "6.1.21-v7+"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd03",
+        "cpu_architecture": 7,
+        "features": ["fp", "asimd"]
+      },
+      "thermal": {
+        "temp_c": 55.5,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "not_supported", "codes": ["BLOCK_32BIT_USERLAND"] }
+  },
+  {
+    "name": "non-pi-arm64-board",
+    "facts": {
+      "device": {
+        "model": "Generic ARM64 Board",
+        "hostname": "armboard",
+        "ram_mb": 4096,
+        "ram_available_mb": 3900,
+        "disk_free_mb": 30000
+      },
+      "os": {
+        "id": "ubuntu",
+        "version_codename": "noble",
+        "pretty_name": "Ubuntu 24.04 LTS",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.8.0-generic"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": null,
+        "cpu_architecture": 8,
+        "features": null
+      },
+      "thermal": {
+        "temp_c": null,
+        "throttled_now": null,
+        "throttled_since_boot": null,
+        "throttled_raw": null,
+        "source": null
+      }
+    },
+    "expected": {
+      "status": "ready",
+      "codes": ["WARN_NOT_RASPBERRY_PI", "WARN_UNTESTED_OS"]
+    }
+  },
+  {
+    "name": "undervoltage",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 4 Model B Rev 1.5",
+        "hostname": "pi4",
+        "ram_mb": 4096,
+        "ram_available_mb": 3500,
+        "disk_free_mb": 40000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd08",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 49.0,
+        "throttled_now": true,
+        "throttled_since_boot": true,
+        "throttled_raw": "0x10001",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "ready", "codes": ["WARN_UNDERVOLTAGE"] }
+  },
+  {
+    "name": "thermal-throttling",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 5 Model B Rev 1.0",
+        "hostname": "raspberrypi",
+        "ram_mb": 8064,
+        "ram_available_mb": 7100,
+        "disk_free_mb": 52000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd0b",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 82.5,
+        "throttled_now": true,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x4",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "ready", "codes": ["WARN_THERMAL_THROTTLING"] }
+  },
+  {
+    "name": "vcgencmd-missing",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 5 Model B Rev 1.0",
+        "hostname": "raspberrypi",
+        "ram_mb": 8064,
+        "ram_available_mb": 7100,
+        "disk_free_mb": 52000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd0b",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 48.2,
+        "throttled_now": null,
+        "throttled_since_boot": null,
+        "throttled_raw": null,
+        "source": "sysfs"
+      },
+      "check_errors": [
+        { "what": "vcgencmd measure_temp", "err": "executable file not found" },
+        { "what": "vcgencmd get_throttled", "err": "executable file not found" }
+      ]
+    },
+    "expected": { "status": "ready", "codes": ["WARN_CHECK_FAILED"] }
+  },
+  {
+    "name": "dpkg-and-getconf-missing",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 5 Model B Rev 1.0",
+        "hostname": "raspberrypi",
+        "ram_mb": 8064,
+        "ram_available_mb": 7100,
+        "disk_free_mb": 52000
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": null,
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd0b",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 48.2,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      },
+      "check_errors": [
+        { "what": "dpkg --print-architecture", "err": "executable file not found" },
+        { "what": "getconf LONG_BIT", "err": "executable file not found" }
+      ]
+    },
+    "expected": {
+      "status": "not_supported",
+      "codes": ["BLOCK_ARCH_UNKNOWN", "WARN_CHECK_FAILED"]
+    }
+  },
+  {
+    "name": "low-disk",
+    "facts": {
+      "device": {
+        "model": "Raspberry Pi 4 Model B Rev 1.5",
+        "hostname": "pi4",
+        "ram_mb": 4096,
+        "ram_available_mb": 3500,
+        "disk_free_mb": 500
+      },
+      "os": {
+        "id": "debian",
+        "version_codename": "bookworm",
+        "pretty_name": "Debian GNU/Linux 12 (bookworm)",
+        "userland_arch": "arm64",
+        "kernel_arch": "aarch64",
+        "kernel": "6.6.51+rpt-rpi-2712"
+      },
+      "cpu": {
+        "cores": 4,
+        "cpu_part": "0xd08",
+        "cpu_architecture": 8,
+        "features": ["fp", "asimd", "asimddp"]
+      },
+      "thermal": {
+        "temp_c": 50.0,
+        "throttled_now": false,
+        "throttled_since_boot": false,
+        "throttled_raw": "0x0",
+        "source": "vcgencmd"
+      }
+    },
+    "expected": { "status": "not_supported", "codes": ["BLOCK_LOW_DISK"] }
+  },
+  {
+    "name": "err-usage",
+    "facts": { "argv": ["doctor", "--bogus"] },
+    "expected": { "status": "error", "codes": ["ERR_USAGE"] }
+  },
+  {
+    "name": "err-internal",
+    "facts": { "argv": ["doctor", "--json"], "internal_error": true },
+    "expected": { "status": "error", "codes": ["ERR_INTERNAL"] }
+  }
+]
