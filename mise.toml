@@ -1,2 +1,18 @@
 [tools]
 go = "1.27.4"
+
+[tasks.test]
+description = "Run the agent Go tests"
+run = "cd agent && mise exec -- go test ./..."
+
+[tasks.vet]
+description = "Vet the agent Go code"
+run = "cd agent && mise exec -- go vet ./..."
+
+[tasks.build-arm64]
+description = "Build a CGO-free linux/arm64 doctor binary"
+run = "mkdir -p agent/dist && cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 mise exec -- go build -o dist/edgemason-agent-arm64 ./cmd/edgemason-agent"
+
+[tasks.build-armv6]
+description = "Build a CGO-free linux/arm GOARM=6 doctor binary"
+run = "mkdir -p agent/dist && cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 mise exec -- go build -o dist/edgemason-agent-armv6 ./cmd/edgemason-agent"
