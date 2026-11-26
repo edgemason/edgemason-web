@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"syscall"
 )
 
@@ -45,9 +46,13 @@ func (RealSource) Hostname() (string, error) {
 	return os.Hostname()
 }
 
-func utsString(chars []int8) string {
-	out := make([]byte, 0, len(chars))
-	for _, c := range chars {
+// utsString handles both []int8 (arm64/amd64) and []uint8 (arm) Utsname
+// fields without build tags.
+func utsString(chars any) string {
+	value := reflect.ValueOf(chars)
+	out := make([]byte, 0, value.Len())
+	for i := 0; i < value.Len(); i++ {
+		c := value.Index(i).Int()
 		if c == 0 {
 			break
 		}
