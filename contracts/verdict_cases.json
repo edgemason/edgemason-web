@@ -170,7 +170,10 @@
         "source": "vcgencmd"
       }
     },
-    "expected": { "status": "not_supported", "codes": ["BLOCK_32BIT_USERLAND"] }
+    "expected": {
+      "status": "not_supported",
+      "codes": ["BLOCK_32BIT_USERLAND", "WARN_NO_FAST_INT8", "WARN_LOW_RAM"]
+    }
   },
   {
     "name": "non-pi-arm64-board",
