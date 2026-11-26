@@ -24,8 +24,8 @@ type CPUInfo struct {
 
 // OSRelease holds the three facts read from /etc/os-release.
 type OSRelease struct {
-	ID        *string
-	Codename  *string
+	ID         *string
+	Codename   *string
 	PrettyName *string
 }
 

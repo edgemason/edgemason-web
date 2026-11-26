@@ -26,27 +26,27 @@ type DeviceFacts struct {
 }
 
 type OSFacts struct {
-	ID            *string `json:"id"`
+	ID              *string `json:"id"`
 	VersionCodename *string `json:"version_codename"`
-	PrettyName    *string `json:"pretty_name"`
-	UserlandArch  *string `json:"userland_arch"`
-	KernelArch    *string `json:"kernel_arch"`
-	Kernel        *string `json:"kernel"`
+	PrettyName      *string `json:"pretty_name"`
+	UserlandArch    *string `json:"userland_arch"`
+	KernelArch      *string `json:"kernel_arch"`
+	Kernel          *string `json:"kernel"`
 }
 
 type CPUFacts struct {
-	Cores         *int      `json:"cores"`
-	Part          *string   `json:"cpu_part"`
-	Architecture  *int      `json:"cpu_architecture"`
-	Features      *[]string `json:"features"`
+	Cores        *int      `json:"cores"`
+	Part         *string   `json:"cpu_part"`
+	Architecture *int      `json:"cpu_architecture"`
+	Features     *[]string `json:"features"`
 }
 
 type ThermalFacts struct {
-	TempC            *float64 `json:"temp_c"`
-	ThrottledNow     *bool    `json:"throttled_now"`
-	ThrottledSinceBoot *bool  `json:"throttled_since_boot"`
-	ThrottledRaw     *string  `json:"throttled_raw"`
-	Source           *string  `json:"source"`
+	TempC              *float64 `json:"temp_c"`
+	ThrottledNow       *bool    `json:"throttled_now"`
+	ThrottledSinceBoot *bool    `json:"throttled_since_boot"`
+	ThrottledRaw       *string  `json:"throttled_raw"`
+	Source             *string  `json:"source"`
 }
 
 // CheckError records one failed read so evaluate can emit WARN_CHECK_FAILED.
@@ -70,5 +70,5 @@ type Verdict struct {
 	Findings []Finding `json:"findings"`
 }
 
-func fix(text string) *string { return &text }
+func fix(text string) *string    { return &text }
 func detail(text string) *string { return &text }

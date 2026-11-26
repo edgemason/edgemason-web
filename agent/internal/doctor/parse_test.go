@@ -119,11 +119,11 @@ func TestParseOSRelease(t *testing.T) {
 
 func TestParseThrottled(t *testing.T) {
 	tests := []struct {
-		input      string
-		now        bool
-		sinceBoot  bool
-		raw        string
-		wantErr    bool
+		input     string
+		now       bool
+		sinceBoot bool
+		raw       string
+		wantErr   bool
 	}{
 		{"throttled=0x0\n", false, false, "0x0", false},
 		{"throttled=0x10001\n", true, true, "0x10001", false},
