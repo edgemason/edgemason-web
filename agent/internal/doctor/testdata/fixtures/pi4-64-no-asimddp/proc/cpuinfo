@@ -11,3 +11,17 @@ Hardware	: BCM2711
 CPU part	: 0xd08
 CPU architecture: 8
 Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 fphp asimdhp
+
+processor	: 2
+model name	: ARMv8 Processor rev 3 (v8l)
+Hardware	: BCM2711
+CPU part	: 0xd08
+CPU architecture: 8
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 fphp asimdhp
+
+processor	: 3
+model name	: ARMv8 Processor rev 3 (v8l)
+Hardware	: BCM2711
+CPU part	: 0xd08
+CPU architecture: 8
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 fphp asimdhp
