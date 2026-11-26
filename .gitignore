@@ -1,0 +1,17 @@
+# Private planning docs (specs, ADRs) — kept local on purpose, back them up elsewhere
+docs/
+
+# Go
+/agent/dist/
+*.test
+*.out
+coverage.*
+
+# Env / secrets
+.env
+.env.*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
