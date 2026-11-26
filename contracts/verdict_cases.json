@@ -197,16 +197,20 @@
         "features": null
       },
       "thermal": {
-        "temp_c": null,
+        "temp_c": 45.0,
         "throttled_now": null,
         "throttled_since_boot": null,
         "throttled_raw": null,
-        "source": null
-      }
+        "source": "sysfs"
+      },
+      "check_errors": [
+        { "what": "vcgencmd measure_temp", "err": "executable file not found" },
+        { "what": "vcgencmd get_throttled", "err": "executable file not found" }
+      ]
     },
     "expected": {
       "status": "ready",
-      "codes": ["WARN_NOT_RASPBERRY_PI", "WARN_UNTESTED_OS"]
+      "codes": ["WARN_NOT_RASPBERRY_PI", "WARN_UNTESTED_OS", "WARN_CHECK_FAILED"]
     }
   },
   {
