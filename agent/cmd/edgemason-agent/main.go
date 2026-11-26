@@ -1,0 +1,90 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	return runWithSource(args, doctor.RealSource{}, stdout, stderr)
+}
+
+func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (code int) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			fmt.Fprintf(stderr, "ERR_INTERNAL: This is a bug, please report it: %v\n", recovered)
+			code = 2
+		}
+	}()
+
+	if len(args) == 0 {
+		usage(stderr)
+		return 2
+	}
+	if args[0] == "--version" || args[0] == "-version" {
+		if len(args) != 1 {
+			fmt.Fprintf(stderr, "ERR_USAGE: --version takes no arguments\n")
+			usage(stderr)
+			return 2
+		}
+		fmt.Fprintf(stdout, "edgemason-agent %s\n", doctor.AgentVersion)
+		return 0
+	}
+	if args[0] != "doctor" {
+		fmt.Fprintf(stderr, "ERR_USAGE: unknown command %q\n", args[0])
+		usage(stderr)
+		return 2
+	}
+
+	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	jsonMode := flags.Bool("json", false, "print the capability report as JSON")
+	noColor := flags.Bool("no-color", false, "disable colours and icons")
+	if err := flags.Parse(args[1:]); err != nil {
+		fmt.Fprintf(stderr, "ERR_USAGE: %v\n", err)
+		usage(stderr)
+		return 2
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintf(stderr, "ERR_USAGE: unexpected arguments: %v\n", flags.Args())
+		usage(stderr)
+		return 2
+	}
+	if src == nil {
+		panic("no source configured")
+	}
+
+	facts := doctor.Collect(src)
+	verdict := doctor.Evaluate(facts)
+	mode := doctor.ModeText
+	if *jsonMode {
+		mode = doctor.ModeJSON
+	}
+	color := !*noColor && os.Getenv("NO_COLOR") == "" && isTerminal(stdout)
+	if err := doctor.Render(stdout, facts, verdict, mode, color); err != nil {
+		fmt.Fprintf(stderr, "ERR_INTERNAL: This is a bug, please report it: %v\n", err)
+		return 2
+	}
+	return doctor.ExitCode(verdict)
+}
+
+func usage(w io.Writer) {
+	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent --version\n")
+}
+
+func isTerminal(w io.Writer) bool {
+	file, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
