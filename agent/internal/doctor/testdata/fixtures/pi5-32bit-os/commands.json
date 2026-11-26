@@ -1,0 +1,11 @@
+{
+  "dpkg --print-architecture": {
+    "stdout": "armhf\n"
+  },
+  "vcgencmd measure_temp": {
+    "stdout": "temp=48.2'C\n"
+  },
+  "vcgencmd get_throttled": {
+    "stdout": "throttled=0x0\n"
+  }
+}

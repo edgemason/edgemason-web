@@ -1,0 +1,5 @@
+NAME="Ubuntu"
+ID=ubuntu
+VERSION_ID="24.04"
+VERSION_CODENAME=noble
+PRETTY_NAME="Ubuntu 24.04 LTS"

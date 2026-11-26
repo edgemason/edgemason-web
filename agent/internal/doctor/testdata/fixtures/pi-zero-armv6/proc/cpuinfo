@@ -1,0 +1,6 @@
+processor	: 0
+model name	: ARMv6-compatible processor rev 7 (v6l)
+Hardware	: BCM2835
+CPU part	: 0xb76
+CPU architecture: 6
+Features	: half thumb fastmult vfp edsp java tls

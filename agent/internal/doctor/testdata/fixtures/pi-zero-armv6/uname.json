@@ -1,0 +1,5 @@
+{
+  "machine": "armv6l",
+  "release": "6.1.21+",
+  "hostname": "pi-zero"
+}

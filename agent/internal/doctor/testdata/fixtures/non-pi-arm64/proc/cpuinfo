@@ -1,0 +1,6 @@
+processor	: 0
+model name	: ARMv8 Processor rev 0 (v8l)
+Hardware	: Generic
+CPU part	: 0xd0b
+CPU architecture: 8
+Features	: fp asimd

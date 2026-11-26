@@ -1,0 +1,13 @@
+processor	: 0
+model name	: ARMv8 Processor rev 3 (v8l)
+Hardware	: BCM2711
+CPU part	: 0xd08
+CPU architecture: 8
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 fphp asimdhp
+
+processor	: 1
+model name	: ARMv8 Processor rev 3 (v8l)
+Hardware	: BCM2711
+CPU part	: 0xd08
+CPU architecture: 8
+Features	: fp asimd evtstrm aes pmull sha1 sha2 crc32 fphp asimdhp

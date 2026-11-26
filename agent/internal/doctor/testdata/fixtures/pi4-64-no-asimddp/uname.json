@@ -1,0 +1,5 @@
+{
+  "machine": "aarch64",
+  "release": "6.6.51+rpt-rpi-2712",
+  "hostname": "pi4"
+}

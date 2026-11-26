@@ -1,0 +1,14 @@
+{
+  "dpkg --print-architecture": {
+    "error": "executable file not found"
+  },
+  "getconf LONG_BIT": {
+    "error": "executable file not found"
+  },
+  "vcgencmd measure_temp": {
+    "stdout": "temp=48.2'C\n"
+  },
+  "vcgencmd get_throttled": {
+    "stdout": "throttled=0x0\n"
+  }
+}

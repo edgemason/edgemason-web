@@ -1,0 +1,5 @@
+{
+  "machine": "aarch64",
+  "release": "6.8.0-generic",
+  "hostname": "armboard"
+}

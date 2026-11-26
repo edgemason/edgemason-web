@@ -1,0 +1,5 @@
+NAME="Raspberry Pi OS"
+ID=raspbian
+VERSION_ID="12"
+VERSION_CODENAME=bookworm
+PRETTY_NAME="Raspberry Pi OS GNU/Linux 12 (bookworm)"
