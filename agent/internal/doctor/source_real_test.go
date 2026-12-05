@@ -34,3 +34,16 @@ func TestRealSourceOnLinuxHost(t *testing.T) {
 		t.Fatal("cancelled command must fail")
 	}
 }
+
+func TestUtsStringAcrossByteKinds(t *testing.T) {
+	// linux/amd64 and linux/arm64 give []int8; linux/arm gives []uint8.
+	// Both must decode and stop at the first NUL.
+	signed := [8]int8{'p', 'i', 0, 'x', 0, 0, 0, 0}
+	unsigned := [8]uint8{'p', 'i', 0, 'x', 0, 0, 0, 0}
+	if got := utsString(signed[:]); got != "pi" {
+		t.Fatalf("int8: got %q, want %q", got, "pi")
+	}
+	if got := utsString(unsigned[:]); got != "pi" {
+		t.Fatalf("uint8: got %q, want %q", got, "pi")
+	}
+}

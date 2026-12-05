@@ -52,11 +52,19 @@ func utsString(chars any) string {
 	value := reflect.ValueOf(chars)
 	out := make([]byte, 0, value.Len())
 	for i := 0; i < value.Len(); i++ {
-		c := value.Index(i).Int()
-		if c == 0 {
+		var b byte
+		switch v := value.Index(i); v.Kind() {
+		case reflect.Int8:
+			b = byte(v.Int())
+		case reflect.Uint8:
+			b = byte(v.Uint())
+		default:
+			return ""
+		}
+		if b == 0 {
 			break
 		}
-		out = append(out, byte(c))
+		out = append(out, b)
 	}
 	return string(out)
 }
