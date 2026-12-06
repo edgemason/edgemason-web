@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -42,14 +43,33 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 	case "doctor":
 		return runDoctor(args[1:], src, stdout, stderr)
 	case "pair":
-		return runPair(args[1:], stdout, stderr, defaultPairDeps())
+		return handleCommand(stderr, func() (int, error) {
+			return runPair(args[1:], stdout, stderr, defaultPairDeps())
+		})
 	case "report":
-		return runReport(args[1:], src, stdout, stderr, defaultPairDeps())
+		return handleCommand(stderr, func() (int, error) {
+			return runReport(args[1:], src, stdout, stderr, defaultPairDeps())
+		})
 	default:
 		fmt.Fprintf(stderr, "ERR_USAGE: unknown command %q\n", args[0])
 		usage(stderr)
 		return 2
 	}
+}
+
+func handleCommand(stderr io.Writer, fn func() (int, error)) int {
+	code, err := fn()
+	if err != nil {
+		var uErr *usageError
+		if errors.As(err, &uErr) {
+			fmt.Fprintf(stderr, "ERR_USAGE: %s\n", uErr.Error())
+			usage(stderr)
+			return 2
+		}
+		fmt.Fprintf(stderr, "ERR_INTERNAL: %v\n", err)
+		return 2
+	}
+	return code
 }
 
 func runDoctor(args []string, src doctor.Source, stdout, stderr io.Writer) int {
@@ -83,10 +103,6 @@ func runDoctor(args []string, src doctor.Source, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return doctor.ExitCode(verdict)
-}
-
-func usage(w io.Writer) {
-	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent pair --server <url>\n       edgemason-agent report [--server <url>]\n       edgemason-agent --version\n")
 }
 
 func isTerminal(w io.Writer) bool {
