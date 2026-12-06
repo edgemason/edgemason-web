@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Devices — EdgeMason{% endblock %}
+{% block content %}
+<h1>Devices</h1>
+{% if not dev_user %}
+  <p class="muted">no dev user; append <code>?u=alice</code> to the URL.</p>
+{% elif not devices %}
+  <p class="muted">No paired devices yet. <a href="/pair?u={{ dev_user }}">Pair a device</a>.</p>
+{% else %}
+  {% for device in devices %}
+  <div class="card"
+       hx-get="/devices/{{ device.id }}"
+       hx-target="#detail-{{ device.id }}"
+       hx-swap="innerHTML">
+    <div class="card-header">
+      <strong>{{ device.name }}</strong>
+      <span class="badge badge-{{ device.status }}">{{ device.status }}</span>
+    </div>
+    {% if device.last_seen_at %}
+      <div class="muted">Last seen: {{ device.last_seen_at }}</div>
+    {% endif %}
+    {% for f in device.findings %}
+      <div class="finding">[{{ f.level }}] <code>{{ f.code }}</code> — {{ f.message }}</div>
+    {% endfor %}
+    <div id="detail-{{ device.id }}"></div>
+  </div>
+  {% endfor %}
+{% endif %}
+{% endblock %}

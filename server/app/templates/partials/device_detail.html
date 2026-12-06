@@ -1,0 +1,12 @@
+{% if not report %}
+  <p class="muted">No capability report uploaded yet.</p>
+{% else %}
+  <div style="margin-top: 0.75rem; border-top: 1px solid #e5e7eb; padding-top: 0.75rem;">
+    <div><strong>Model:</strong> {{ report.device.model or "unknown" }}</div>
+    <div><strong>RAM:</strong> {{ report.device.ram_mb }} MB ({{ report.device.ram_available_mb }} MB available)</div>
+    <div><strong>Disk free:</strong> {{ report.device.disk_free_mb }} MB</div>
+    <div><strong>OS:</strong> {{ report.os.pretty_name }} ({{ report.os.userland_arch }})</div>
+    <div><strong>CPU:</strong> {{ report.cpu.cores }} cores · features: {{ (report.cpu.features or []) | join(", ") }}</div>
+    <div><strong>Thermal:</strong> {{ report.thermal.temp_c }} °C (source: {{ report.thermal.source or "none" }})</div>
+  </div>
+{% endif %}

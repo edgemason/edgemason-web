@@ -38,17 +38,26 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 		fmt.Fprintf(stdout, "edgemason-agent %s\n", doctor.AgentVersion)
 		return 0
 	}
-	if args[0] != "doctor" {
+	switch args[0] {
+	case "doctor":
+		return runDoctor(args[1:], src, stdout, stderr)
+	case "pair":
+		return runPair(args[1:], stdout, stderr, defaultPairDeps())
+	case "report":
+		return runReport(args[1:], src, stdout, stderr, defaultPairDeps())
+	default:
 		fmt.Fprintf(stderr, "ERR_USAGE: unknown command %q\n", args[0])
 		usage(stderr)
 		return 2
 	}
+}
 
+func runDoctor(args []string, src doctor.Source, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	jsonMode := flags.Bool("json", false, "print the capability report as JSON")
 	noColor := flags.Bool("no-color", false, "disable colours and icons")
-	if err := flags.Parse(args[1:]); err != nil {
+	if err := flags.Parse(args); err != nil {
 		fmt.Fprintf(stderr, "ERR_USAGE: %v\n", err)
 		usage(stderr)
 		return 2
@@ -77,7 +86,7 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent --version\n")
+	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent pair --server <url>\n       edgemason-agent report [--server <url>]\n       edgemason-agent --version\n")
 }
 
 func isTerminal(w io.Writer) bool {

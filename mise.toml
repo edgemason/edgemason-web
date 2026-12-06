@@ -1,5 +1,6 @@
 [tools]
 go = "1.27.4"
+python = "3.13"
 
 [tasks.test]
 description = "Run the agent Go tests"
@@ -16,3 +17,23 @@ run = "mkdir -p agent/dist && cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 
 [tasks.build-armv6]
 description = "Build a CGO-free linux/arm GOARM=6 doctor binary"
 run = "mkdir -p agent/dist && cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=6 mise exec -- go build -o dist/edgemason-agent-armv6 ./cmd/edgemason-agent"
+
+[tasks."db:up"]
+description = "Start Postgres database via docker compose"
+run = "docker compose up -d db"
+
+[tasks."db:down"]
+description = "Stop Postgres database"
+run = "docker compose down"
+
+[tasks."db:migrate"]
+description = "Run Alembic migrations to head"
+run = "cd server && uv run alembic upgrade head"
+
+[tasks."server:dev"]
+description = "Run FastAPI dev server"
+run = "cd server && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
+
+[tasks."server:test"]
+description = "Run server pytest suite"
+run = "cd server && uv run pytest -q"
