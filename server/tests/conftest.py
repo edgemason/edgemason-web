@@ -1,0 +1,104 @@
+from collections.abc import AsyncIterator
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+from httpx import ASGITransport, AsyncClient
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+
+from app.config import Settings, get_settings
+from app.db import create_engine_and_sessionmaker
+from app.main import create_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+AGENT_DIR = REPO_ROOT / "agent"
+
+
+def synthesize_fixture_report(fixture_name: str = "pi5-64-healthy") -> dict:
+    """Synthesize a capability report using the Go agent's fake-source helper."""
+    if fixture_name != "pi5-64-healthy":
+        raise ValueError(f"Unsupported fixture {fixture_name}")
+    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        env = os.environ.copy()
+        env["EDGEMASON_REPORT_OUT"] = str(tmp_path)
+        res = subprocess.run(
+            ["mise", "exec", "--", "go", "test", "./cmd/edgemason-agent", "-run", "TestWriteFixtureReport"],
+            cwd=AGENT_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise RuntimeError(f"Go fixture helper failed:\n{res.stdout}\n{res.stderr}")
+        return json.loads(tmp_path.read_text(encoding="utf-8"))
+    finally:
+        tmp_path.unlink(missing_ok=True)
+
+
+@pytest.fixture(scope="session")
+def fixture_report() -> dict:
+    return synthesize_fixture_report("pi5-64-healthy")
+
+
+@pytest_asyncio.fixture
+async def app_instance():
+    base_settings = get_settings()
+    settings = Settings(
+        database_url=base_settings.database_url,
+        public_base_url="http://testserver",
+        schema_path=base_settings.schema_path,
+    )
+    app = create_app(settings)
+    engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
+    app.state.settings = settings
+    app.state.engine = engine
+    app.state.session_maker = session_maker
+    from app.schema import load_report_validator
+
+    app.state.report_validator = load_report_validator(settings.schema_path)
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("TRUNCATE TABLE reports, devices, device_codes, users RESTART IDENTITY CASCADE")
+        )
+
+    try:
+        yield app
+    finally:
+        await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(app_instance) -> AsyncIterator[AsyncClient]:
+    transport = ASGITransport(app=app_instance)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+        yield ac
+
+
+async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:
+    code_resp = await client.post("/api/v1/device/code")
+    assert code_resp.status_code == 200
+    code_data = code_resp.json()
+
+    pair_resp = await client.post(
+        "/api/v1/pair",
+        json={"user_code": code_data["user_code"]},
+        headers={"X-Dev-User": user_handle},
+    )
+    assert pair_resp.status_code == 200
+    assert pair_resp.json() == {"paired": True}
+
+    tok_resp = await client.post(
+        "/api/v1/device/token",
+        json={"device_code": code_data["device_code"]},
+    )
+    assert tok_resp.status_code == 200
+    tok_data = tok_resp.json()
+    return tok_data["device_id"], tok_data["device_token"]

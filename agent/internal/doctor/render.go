@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -48,6 +49,17 @@ func Render(w io.Writer, facts Facts, verdict Verdict, mode RenderMode, color bo
 	}
 	_, err := io.WriteString(w, renderText(facts, verdict, color))
 	return err
+}
+
+// Run collects facts, evaluates the verdict, and returns the JSON capability report.
+func Run(src Source) ([]byte, Verdict, error) {
+	facts := Collect(src)
+	verdict := Evaluate(facts)
+	var buf bytes.Buffer
+	if err := Render(&buf, facts, verdict, ModeJSON, false); err != nil {
+		return nil, verdict, err
+	}
+	return buf.Bytes(), verdict, nil
 }
 
 // ExitCode maps the verdict status to the CLI exit code.
