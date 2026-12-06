@@ -69,9 +69,9 @@ func TestPairAndReportEndToEnd(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	code := runPair([]string{"--server", srv.URL}, &stdout, &stderr, deps)
-	if code != 0 {
-		t.Fatalf("pair exit = %d, stderr = %q", code, stderr.String())
+	code, err := runPair([]string{"--server", srv.URL}, &stdout, &stderr, deps)
+	if code != 0 || err != nil {
+		t.Fatalf("pair exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "Enter code: ABCD-1234") {
 		t.Fatalf("stderr = %q, want Enter code prompt", stderr.String())
@@ -97,9 +97,9 @@ func TestPairAndReportEndToEnd(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	code = runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
-	if code != 0 {
-		t.Fatalf("report exit = %d, stderr = %q", code, stderr.String())
+	code, err = runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
+	if code != 0 || err != nil {
+		t.Fatalf("report exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
 	if uploadedAuth != "Bearer tk_test_token_123456789012345678901234" {
 		t.Fatalf("Authorization = %q", uploadedAuth)
@@ -116,9 +116,9 @@ func TestPairAndReportEndToEnd(t *testing.T) {
 func TestReportMissingConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var stdout, stderr bytes.Buffer
-	code := runReport([]string{"--server", "http://localhost:8000"}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, defaultPairDeps())
-	if code != 1 || !strings.Contains(stderr.String(), "run 'pair' first") {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	code, err := runReport([]string{"--server", "http://localhost:8000"}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, defaultPairDeps())
+	if code != 1 || err != nil || !strings.Contains(stderr.String(), "run 'pair' first") {
+		t.Fatalf("exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
 }
 
@@ -141,9 +141,9 @@ func TestReport401DeletesConfig(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	deps := defaultPairDeps()
 	deps.httpClient = srv.Client()
-	code := runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
-	if code != 1 || !strings.Contains(stderr.String(), "device revoked, re-run pair") {
-		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	code, err := runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
+	if code != 1 || err != nil || !strings.Contains(stderr.String(), "device revoked, re-run pair") {
+		t.Fatalf("exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
 	if _, err := os.Stat(filepath.Join(cfgDir, "edgemason", "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected config.json to be deleted, err = %v", err)
@@ -174,8 +174,16 @@ func TestPairExpired(t *testing.T) {
 		now:        time.Now,
 	}
 	var stdout, stderr bytes.Buffer
-	code := runPair([]string{"--server", srv.URL}, &stdout, &stderr, deps)
-	if code != 1 || !strings.Contains(stderr.String(), "expired") {
+	code, err := runPair([]string{"--server", srv.URL}, &stdout, &stderr, deps)
+	if code != 1 || err != nil || !strings.Contains(stderr.String(), "expired") {
+		t.Fatalf("exit = %d, err = %v, stderr = %q", code, err, stderr.String())
+	}
+}
+
+func TestPairMissingServerPrintsUsage(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := runWithSource([]string{"pair"}, fixtureSource("pi5-64-healthy"), &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "ERR_USAGE") || !strings.Contains(stderr.String(), "Usage:") {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
 }
