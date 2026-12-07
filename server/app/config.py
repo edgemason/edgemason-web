@@ -12,6 +12,16 @@ class Settings:
     database_url: str
     public_base_url: str
     schema_path: Path
+    artifact_dir: Path
+
+
+def _resolve_artifact_dir(raw: str | None) -> Path:
+    if not raw:
+        return REPO_ROOT / "artifacts"
+    p = Path(raw)
+    if not p.is_absolute():
+        return (REPO_ROOT / p).resolve()
+    return p
 
 
 def get_settings() -> Settings:
@@ -22,4 +32,5 @@ def get_settings() -> Settings:
         ),
         public_base_url=os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/"),
         schema_path=Path(os.environ.get("CAPABILITY_SCHEMA_PATH", str(DEFAULT_SCHEMA_PATH))),
+        artifact_dir=_resolve_artifact_dir(os.environ.get("ARTIFACT_DIR")),
     )

@@ -1,0 +1,64 @@
+<div style="display:flex; justify-content:space-between; align-items:center; margin: 0.75rem 0;">
+  <div>
+    <strong>Status:</strong>
+    <span class="badge badge-{{ job.status }}">{{ job.status }}</span>
+    {% if job.failure_reason %}
+      <span style="color:#991b1b; margin-left:0.5rem;">{{ job.failure_reason }}</span>
+    {% endif %}
+  </div>
+  {% if job.status in ('pending', 'running') %}
+    <button class="btn btn-danger"
+            type="button"
+            onclick="fetch('/api/v1/jobs/{{ job.id }}/cancel', { method: 'POST', headers: { 'X-Dev-User': '{{ dev_user }}' } }).then(() => window.location.reload())">
+      Cancel job
+    </button>
+  {% endif %}
+</div>
+
+{% set pct = ((job.progress_current / job.progress_total) * 100) if job.progress_total else 0 %}
+<div class="progress-wrap">
+  <div class="progress-bar" style="width: {{ pct | round(0) }}%;"></div>
+</div>
+<div class="muted">
+  Progress: {{ job.progress_current }} / {{ job.progress_total }}
+  {% if job.progress_label %} — {{ job.progress_label }}{% endif %}
+</div>
+
+<p class="muted" style="margin-top:0.75rem;">Latency and memory not yet measured; connect your device.</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>Recipe</th>
+      <th>Status</th>
+      <th>Accuracy</th>
+      <th>Accuracy Drop</th>
+      <th>Latency (p50)</th>
+      <th>Memory (peak)</th>
+      <th>Artifact / Notes</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for c in candidates %}
+    <tr>
+      <td><code>{{ c.recipe }}</code></td>
+      <td><span class="badge badge-{{ c.status }}">{{ c.status }}</span></td>
+      <td>{{ "%.3f" | format(c.accuracy) if c.accuracy is not none else "—" }}</td>
+      <td>{{ "%.4f" | format(c.accuracy_drop) if c.accuracy_drop is not none else "—" }}</td>
+      <td>{{ "%.1f ms" | format(c.latency_p50_ms) if c.latency_p50_ms is not none else "—" }}</td>
+      <td>{{ "%.1f MB" | format(c.memory_peak_mb) if c.memory_peak_mb is not none else "—" }}</td>
+      <td>
+        {% if c.status == 'completed' and c.artifact_path %}
+          <a href="/api/v1/jobs/{{ job.id }}/candidates/{{ c.id }}/download?u={{ dev_user }}">Download .onnx</a>
+        {% elif c.skip_reason %}
+          <span class="muted">{{ c.skip_reason }}</span>
+        {% elif c.failure_reason %}
+          <span style="color:#991b1b;">{{ c.failure_reason }}</span>
+        {% else %}
+          —
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

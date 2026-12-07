@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Devices — EdgeMason{% endblock %}
 {% block content %}
-<h1>Devices</h1>
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
+  <h1 style="margin:0;">Devices</h1>
+  {% if dev_user %}
+    <a class="btn" href="/jobs/new?u={{ dev_user }}">Start a job</a>
+  {% endif %}
+</div>
 {% if not dev_user %}
   <p class="muted">no dev user; append <code>?u=alice</code> to the URL.</p>
 {% elif not devices %}

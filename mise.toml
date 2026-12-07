@@ -37,3 +37,7 @@ run = "cd server && uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8
 [tasks."server:test"]
 description = "Run server pytest suite"
 run = "cd server && uv run pytest -q"
+
+[tasks."optimizer:test"]
+description = "Run server optimizer tests"
+run = "cd server && uv run pytest -q tests/test_e2e_optimizer.py tests/test_no_fit.py tests/test_corrupt_images.py tests/test_cancel.py"

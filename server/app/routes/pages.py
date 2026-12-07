@@ -7,7 +7,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.models import Device, Report, User
+from app.models import Device, Job, JobCandidate, Report, User
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -129,4 +129,135 @@ async def device_detail_fragment(
         request,
         "partials/device_detail.html",
         {"device": dev, "report": latest.body if latest else None},
+    )
+
+
+@router.get("/jobs", response_class=HTMLResponse)
+async def jobs_list_page(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    dev_user = _resolve_dev_user(request)
+    jobs_list = []
+    if dev_user:
+        user = (
+            await db.execute(select(User).where(User.handle == dev_user))
+        ).scalar_one_or_none()
+        if user is not None:
+            jobs_list = (
+                await db.execute(
+                    select(Job)
+                    .where(Job.owner_id == user.id)
+                    .order_by(desc(Job.created_at), desc(Job.id))
+                )
+            ).scalars().all()
+    response = templates.TemplateResponse(
+        request,
+        "jobs_list.html",
+        {"dev_user": dev_user, "jobs": jobs_list},
+    )
+    if request.query_params.get("u", "").strip() and dev_user:
+        response.set_cookie("dev_user", dev_user, httponly=True, samesite="lax")
+    return response
+
+
+@router.get("/jobs/new", response_class=HTMLResponse)
+async def job_new_page(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    dev_user = _resolve_dev_user(request)
+    devices = []
+    if dev_user:
+        user = (
+            await db.execute(select(User).where(User.handle == dev_user))
+        ).scalar_one_or_none()
+        if user is not None:
+            devices = (
+                await db.execute(
+                    select(Device).where(Device.owner_id == user.id).order_by(Device.id.asc())
+                )
+            ).scalars().all()
+    response = templates.TemplateResponse(
+        request,
+        "job_new.html",
+        {"dev_user": dev_user, "devices": devices},
+    )
+    if request.query_params.get("u", "").strip() and dev_user:
+        response.set_cookie("dev_user", dev_user, httponly=True, samesite="lax")
+    return response
+
+
+@router.get("/jobs/{job_id}", response_class=HTMLResponse)
+async def job_detail_page(
+    job_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    dev_user = _resolve_dev_user(request)
+    if not dev_user:
+        raise HTTPException(status_code=401, detail="no_dev_user")
+    user = (
+        await db.execute(select(User).where(User.handle == dev_user))
+    ).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = (
+        await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
+    ).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    candidates = (
+        await db.execute(
+            select(JobCandidate)
+            .where(JobCandidate.job_id == job.id)
+            .order_by(JobCandidate.id.asc())
+        )
+    ).scalars().all()
+
+    response = templates.TemplateResponse(
+        request,
+        "job_detail.html",
+        {"dev_user": dev_user, "job": job, "candidates": candidates},
+    )
+    if request.query_params.get("u", "").strip():
+        response.set_cookie("dev_user", dev_user, httponly=True, samesite="lax")
+    return response
+
+
+@router.get("/jobs/{job_id}/fragment", response_class=HTMLResponse)
+async def job_detail_fragment(
+    job_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> HTMLResponse:
+    dev_user = _resolve_dev_user(request)
+    if not dev_user:
+        raise HTTPException(status_code=401, detail="no_dev_user")
+    user = (
+        await db.execute(select(User).where(User.handle == dev_user))
+    ).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = (
+        await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
+    ).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    candidates = (
+        await db.execute(
+            select(JobCandidate)
+            .where(JobCandidate.job_id == job.id)
+            .order_by(JobCandidate.id.asc())
+        )
+    ).scalars().all()
+
+    return templates.TemplateResponse(
+        request,
+        "partials/job_status.html",
+        {"dev_user": dev_user, "job": job, "candidates": candidates},
     )
