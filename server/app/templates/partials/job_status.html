@@ -2,6 +2,9 @@
   <div>
     <strong>Status:</strong>
     <span class="badge badge-{{ job.status }}">{{ job.status }}</span>
+    {% if job.winner_recipe %}
+      <span class="badge badge-completed" style="margin-left:0.4rem;">Recommended: {{ job.winner_recipe }}</span>
+    {% endif %}
     {% if job.failure_reason %}
       <span style="color:#991b1b; margin-left:0.5rem;">{{ job.failure_reason }}</span>
     {% endif %}
@@ -24,7 +27,9 @@
   {% if job.progress_label %} — {{ job.progress_label }}{% endif %}
 </div>
 
+{% if not job.winner_candidate_id %}
 <p class="muted" style="margin-top:0.75rem;">Latency and memory not yet measured; connect your device.</p>
+{% endif %}
 
 <table>
   <thead>
@@ -40,8 +45,25 @@
   </thead>
   <tbody>
     {% for c in candidates %}
-    <tr>
-      <td><code>{{ c.recipe }}</code></td>
+    {% set is_winner = (job.winner_candidate_id == c.id) %}
+    {% set meets_limits = (
+        c.status == 'completed'
+        and c.latency_p50_ms is not none
+        and c.memory_peak_mb is not none
+        and c.accuracy_drop is not none
+        and c.latency_p50_ms <= job.limit_latency_ms
+        and c.memory_peak_mb <= job.limit_memory_mb
+        and c.accuracy_drop <= job.limit_accuracy_drop
+    ) %}
+    <tr {% if is_winner %}style="background:#f0fdf4; font-weight:600;"{% endif %}>
+      <td>
+        <code>{{ c.recipe }}</code>
+        {% if is_winner %}
+          <span class="badge badge-completed" style="margin-left:0.35rem;">Recommended</span>
+        {% elif meets_limits %}
+          <span class="badge badge-running" style="margin-left:0.35rem;">Meets limits</span>
+        {% endif %}
+      </td>
       <td><span class="badge badge-{{ c.status }}">{{ c.status }}</span></td>
       <td>{{ "%.3f" | format(c.accuracy) if c.accuracy is not none else "—" }}</td>
       <td>{{ "%.4f" | format(c.accuracy_drop) if c.accuracy_drop is not none else "—" }}</td>

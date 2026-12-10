@@ -44,7 +44,7 @@ async def test_dataset_deleted_and_artifacts_persist(client: AsyncClient, app_in
     job_dir = app_instance.state.settings.artifact_dir / str(job_id)
     assert (job_dir / "dataset.zip").exists()
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     assert not (job_dir / "dataset.zip").exists()
     assert (job_dir / "input.onnx").exists()

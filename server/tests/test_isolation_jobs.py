@@ -39,7 +39,7 @@ async def test_cross_user_job_isolation_returns_404(client: AsyncClient, app_ins
         )
     ).json()["job_id"]
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     bob_detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "bob"})).json()
     cand_id = next(c["id"] for c in bob_detail["candidates"] if c["status"] == "completed")

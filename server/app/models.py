@@ -141,6 +141,7 @@ class Job(Base):
     progress_label: Mapped[str | None] = mapped_column(Text, nullable=True)
     sensitivity_json: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
     winner_candidate_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    winner_recipe: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -159,6 +160,11 @@ class JobCandidate(Base):
         ),
         UniqueConstraint("job_id", "recipe", name="uq_job_candidates_job_id_recipe"),
         Index("ix_job_candidates_job_id", "job_id"),
+        Index(
+            "job_candidates_pending_by_device",
+            "status",
+            postgresql_where=text("status = 'pending'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -176,6 +182,11 @@ class JobCandidate(Base):
     memory_peak_mb: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     skip_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    benchmark_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    benchmark_runs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    warmup_runs: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    agent_version: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bench_version: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

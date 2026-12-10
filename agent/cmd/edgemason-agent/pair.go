@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -19,6 +20,7 @@ type pairDeps struct {
 	httpClient *http.Client
 	sleep      func(time.Duration)
 	now        func() time.Time
+	setup      func(ctx context.Context, stdin io.Reader, stderr io.Writer) error
 }
 
 func defaultPairDeps() pairDeps {
@@ -26,6 +28,7 @@ func defaultPairDeps() pairDeps {
 		httpClient: &http.Client{Timeout: 15 * time.Second},
 		sleep:      time.Sleep,
 		now:        time.Now,
+		setup:      installLocalRuntimeAndService,
 	}
 }
 
@@ -146,6 +149,15 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 			if err := saveConfig(cfg); err != nil {
 				fmt.Fprintf(stderr, "ERR_INTERNAL: failed to save config: %v\n", err)
 				return 2, nil
+			}
+			if deps.setup != nil {
+				setupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+				err := deps.setup(setupCtx, os.Stdin, stderr)
+				cancel()
+				if err != nil {
+					fmt.Fprintf(stdout, "Paired as device %d.\nLocal install failed — run 'edgemason-agent setup' to retry.\n", tok.DeviceID)
+					return 0, nil
+				}
 			}
 			fmt.Fprintf(stdout, "Paired as device %d.\n", tok.DeviceID)
 			return 0, nil

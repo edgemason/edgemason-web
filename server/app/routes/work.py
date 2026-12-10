@@ -1,0 +1,226 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_db
+from app.errors import ProblemError
+from app.models import Device, Job, JobCandidate
+from app.optimizer.inputs import build_inputs_pack
+from app.optimizer.rank import select_winner
+from app.routes.reports import _extract_bearer_token
+from app.security import hash_device_token
+
+router = APIRouter(prefix="/api/v1", tags=["work"])
+
+
+class MeasurementRequest(BaseModel):
+    status: Literal["completed", "failed"]
+    p50_ms: float | None = None
+    p95_ms: float | None = None
+    peak_memory_mb: float | None = None
+    benchmark_runs: int | None = None
+    warmup_runs: int | None = None
+    agent_version: str | None = None
+    bench_version: str | None = None
+    failure_reason: str | None = None
+    detail: str | None = None
+
+
+async def _resolve_device(
+    request: Request,
+    db: AsyncSession,
+    expected_device_id: int | None = None,
+) -> Device:
+    raw_token = _extract_bearer_token(request)
+    token_hash = hash_device_token(raw_token)
+    stmt = select(Device).where(
+        Device.device_token_hash == token_hash,
+        Device.revoked_at.is_(None),
+    )
+    device = (await db.execute(stmt)).scalar_one_or_none()
+    if device is None:
+        raise ProblemError(401, "invalid_token", "Invalid device token")
+    if expected_device_id is not None and device.id != expected_device_id:
+        raise ProblemError(401, "invalid_token", "Device token does not match device_id")
+    return device
+
+
+async def _resolve_device_job(
+    request: Request,
+    db: AsyncSession,
+    job_id: int,
+) -> tuple[Device, Job]:
+    device = await _resolve_device(request, db)
+    job = (
+        await db.execute(
+            select(Job).where(Job.id == job_id, Job.device_id == device.id)
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise ProblemError(401, "invalid_token", "Device is not assigned to this job")
+    return device, job
+
+
+@router.get("/devices/{device_id}/work")
+async def fetch_work(
+    device_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    device = await _resolve_device(request, db, expected_device_id=device_id)
+    now = datetime.now(UTC)
+    device.last_seen_at = now
+
+    stmt = (
+        select(JobCandidate, Job)
+        .join(Job, Job.id == JobCandidate.job_id)
+        .where(
+            Job.device_id == device.id,
+            Job.status == "running",
+            JobCandidate.status == "pending",
+            JobCandidate.artifact_path.is_not(None),
+        )
+        .order_by(Job.created_at.asc(), JobCandidate.id.asc())
+        .limit(1)
+        .with_for_update(of=JobCandidate, skip_locked=True)
+    )
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        await db.commit()
+        return Response(status_code=204)
+
+    cand, job = row
+    cand.status = "running"
+    cand.benchmark_started_at = now
+
+    artifact_dir = request.app.state.settings.artifact_dir
+    inputs_path = artifact_dir / str(job.id) / "inputs.npy"
+    if not inputs_path.exists():
+        has_source = (
+            (job.dataset_path and Path(job.dataset_path).exists())
+            or (artifact_dir / str(job.id) / "_samples_cache" / "eval_tensors.npy").exists()
+        )
+        if has_source:
+            await build_inputs_pack(job.id, db, artifact_dir)
+
+    await db.commit()
+
+    return JSONResponse(
+        status_code=200,
+        content={
+            "job_id": job.id,
+            "candidate_id": cand.id,
+            "recipe": cand.recipe,
+            "artifact_url": f"/api/v1/jobs/{job.id}/candidates/{cand.id}/artifact",
+            "inputs_url": f"/api/v1/jobs/{job.id}/inputs",
+            "timeout_s": 600,
+        },
+    )
+
+
+@router.get("/jobs/{job_id}/candidates/{candidate_id}/artifact")
+async def download_work_artifact(
+    job_id: int,
+    candidate_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    await _resolve_device_job(request, db, job_id)
+    cand = (
+        await db.execute(
+            select(JobCandidate).where(
+                JobCandidate.id == candidate_id,
+                JobCandidate.job_id == job_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if cand is None or not cand.artifact_path:
+        raise ProblemError(404, "candidate_not_found", "Candidate artifact not found")
+    path = Path(cand.artifact_path)
+    if not path.exists():
+        raise ProblemError(404, "candidate_not_found", "Candidate artifact file missing")
+    return FileResponse(
+        path=path,
+        media_type="application/octet-stream",
+        filename=f"{cand.recipe}.onnx",
+    )
+
+
+@router.get("/jobs/{job_id}/inputs")
+async def download_work_inputs(
+    job_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    await _resolve_device_job(request, db, job_id)
+    artifact_dir = request.app.state.settings.artifact_dir
+    inputs_path = artifact_dir / str(job_id) / "inputs.npy"
+    if not inputs_path.exists():
+        try:
+            inputs_path = await build_inputs_pack(job_id, db, artifact_dir)
+        except FileNotFoundError as exc:
+            raise ProblemError(404, "inputs_not_found", str(exc)) from exc
+    return FileResponse(
+        path=inputs_path,
+        media_type="application/octet-stream",
+        filename="inputs.npy",
+    )
+
+
+@router.post("/jobs/{job_id}/candidates/{candidate_id}/measurement", status_code=202)
+async def upload_measurement(
+    job_id: int,
+    candidate_id: int,
+    body: MeasurementRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> JSONResponse:
+    device, job = await _resolve_device_job(request, db, job_id)
+    now = datetime.now(UTC)
+    device.last_seen_at = now
+
+    cand = (
+        await db.execute(
+            select(JobCandidate)
+            .where(JobCandidate.id == candidate_id, JobCandidate.job_id == job.id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if cand is None:
+        raise ProblemError(404, "candidate_not_found", "Candidate not found")
+
+    if cand.status != "running":
+        raise ProblemError(409, "stale_measurement", "Candidate is not currently running")
+
+    if body.status == "completed":
+        cand.status = "completed"
+        cand.latency_p50_ms = body.p50_ms
+        cand.memory_peak_mb = body.peak_memory_mb
+        cand.benchmark_runs = body.benchmark_runs
+        cand.warmup_runs = body.warmup_runs
+        cand.agent_version = body.agent_version
+        cand.bench_version = body.bench_version
+        cand.finished_at = now
+    else:
+        cand.status = "failed"
+        cand.failure_reason = body.failure_reason or "bench_crash"
+        cand.finished_at = now
+
+    all_cands = (
+        await db.execute(
+            select(JobCandidate).where(JobCandidate.job_id == job.id).order_by(JobCandidate.id.asc())
+        )
+    ).scalars().all()
+
+    still_pending = any(c.status in ("pending", "running") for c in all_cands)
+    if not still_pending and job.status == "running":
+        select_winner(job, list(all_cands))
+
+    await db.commit()
+    return JSONResponse(status_code=202, content={"stored": True})

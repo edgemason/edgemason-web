@@ -62,7 +62,7 @@ async def test_cancel_running_job_stops_before_next_candidate(
     monkeypatch.setattr(runner_mod, "build_candidate", slow_build)
 
     task = asyncio.create_task(
-        run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+        run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
     )
     await entered_k1.wait()
 

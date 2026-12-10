@@ -14,12 +14,14 @@ from app.optimizer.dataset import (
 )
 from app.optimizer.evaluate import measure_accuracy
 from app.optimizer.gate import gate_candidate
+from app.optimizer.inputs import save_samples_cache
 from app.optimizer.quantize import (
     EXECUTION_ORDER,
     MENU,
     build_candidate,
     check_unquantizable_op,
 )
+from app.optimizer.rank import select_winner
 from app.optimizer.sensitivity import run_sensitivity_scan
 from app.storage import job_artifact_path, safe_unlink
 
@@ -91,6 +93,7 @@ async def run_job(
     job_id: int,
     session_maker: async_sessionmaker[AsyncSession],
     artifact_dir: Path,
+    await_device: bool = True,
 ) -> None:
     dataset_path_to_clean: str | None = None
     try:
@@ -157,6 +160,7 @@ async def run_job(
 
         work_dir = artifact_dir / str(job_id)
         work_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(save_samples_cache, work_dir, prepared.eval_samples)
         sensitivity = await asyncio.to_thread(
             run_sensitivity_scan,
             model_path,
@@ -282,11 +286,14 @@ async def run_job(
                             )
                         )
                     ).scalar_one()
-                    cand.status = "completed"
                     cand.artifact_path = str(out_path)
                     cand.accuracy = acc
                     cand.accuracy_drop = acc_drop
-                    cand.finished_at = datetime.now(UTC)
+                    if await_device:
+                        cand.status = "pending"
+                    else:
+                        cand.status = "completed"
+                        cand.finished_at = datetime.now(UTC)
                     job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
                     job.progress_current = 3 + idx + 1
                     await db.commit()
@@ -308,7 +315,7 @@ async def run_job(
                     job.progress_current = 3 + idx + 1
                     await db.commit()
 
-        # 5. Terminal status
+        # 5. Terminal status (or wait for device measurement)
         async with session_maker() as db:
             job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
             if job.status == "cancelled":
@@ -316,6 +323,15 @@ async def run_job(
             cands = (
                 await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
             ).scalars().all()
+            if await_device:
+                if any(c.status == "pending" for c in cands):
+                    job.status = "running"
+                    job.progress_label = "waiting for device measurement"
+                else:
+                    select_winner(job, list(cands))
+                await db.commit()
+                return
+
             completed = [c for c in cands if c.status == "completed"]
             fitting = [
                 c
