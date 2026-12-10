@@ -34,6 +34,13 @@ async def dashboard_page(
     db: AsyncSession = Depends(get_db),
 ) -> HTMLResponse:
     dev_user = _resolve_dev_user(request)
+    if dev_user is None:
+        response = templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {"dev_user": None, "devices": []},
+        )
+        return response
     device_cards = []
     if dev_user:
         user = (

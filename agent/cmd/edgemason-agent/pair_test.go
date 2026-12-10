@@ -97,7 +97,7 @@ func TestPairAndReportEndToEnd(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	code, err = runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
+	code, err = runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stderr, deps)
 	if code != 0 || err != nil {
 		t.Fatalf("report exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
@@ -115,8 +115,8 @@ func TestPairAndReportEndToEnd(t *testing.T) {
 
 func TestReportMissingConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	var stdout, stderr bytes.Buffer
-	code, err := runReport([]string{"--server", "http://localhost:8000"}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, defaultPairDeps())
+	var stderr bytes.Buffer
+	code, err := runReport([]string{"--server", "http://localhost:8000"}, fixtureSource("pi5-64-healthy"), &stderr, defaultPairDeps())
 	if code != 1 || err != nil || !strings.Contains(stderr.String(), "run 'pair' first") {
 		t.Fatalf("exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}
@@ -138,10 +138,10 @@ func TestReport401DeletesConfig(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	var stdout, stderr bytes.Buffer
+	var stderr bytes.Buffer
 	deps := defaultPairDeps()
 	deps.httpClient = srv.Client()
-	code, err := runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stdout, &stderr, deps)
+	code, err := runReport([]string{"--server", srv.URL}, fixtureSource("pi5-64-healthy"), &stderr, deps)
 	if code != 1 || err != nil || !strings.Contains(stderr.String(), "device revoked, re-run pair") {
 		t.Fatalf("exit = %d, err = %v, stderr = %q", code, err, stderr.String())
 	}

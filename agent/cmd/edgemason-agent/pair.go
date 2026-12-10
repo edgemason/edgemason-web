@@ -173,7 +173,7 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 	}
 }
 
-func runReport(args []string, src doctor.Source, stdout, stderr io.Writer, deps pairDeps) (int, error) {
+func runReport(args []string, src doctor.Source, stderr io.Writer, deps pairDeps) (int, error) {
 	flags := flag.NewFlagSet("report", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	serverFlag := flags.String("server", "", "EdgeMason server base URL (overrides saved config)")

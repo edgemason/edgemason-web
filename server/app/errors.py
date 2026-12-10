@@ -20,7 +20,10 @@ def get_request_id(request: Request) -> str:
     return rid
 
 
-async def problem_error_handler(request: Request, exc: ProblemError) -> JSONResponse:
+async def problem_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, ProblemError):
+        raise exc
+
     return JSONResponse(
         status_code=exc.status_code,
         content={
