@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Job #{{ job.id }} — EdgeMason{% endblock %}
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center;">
+  <h1 style="margin:0;">Job #{{ job.id }}</h1>
+  <a href="/jobs?u={{ dev_user }}">Back to jobs</a>
+</div>
+
+<p class="muted">
+  Device #{{ job.device_id }} · Limits: latency &le; {{ job.limit_latency_ms }} ms,
+  memory &le; {{ job.limit_memory_mb }} MB,
+  accuracy drop &le; {{ "%.2f%%" | format(job.limit_accuracy_drop * 100) }}
+</p>
+
+<div id="job-live"
+     {% if job.status in ('pending', 'running') %}
+     hx-get="/jobs/{{ job.id }}/fragment"
+     hx-trigger="every 2s"
+     hx-swap="innerHTML"
+     {% endif %}>
+  {% include "partials/job_status.html" %}
+</div>
+{% endblock %}

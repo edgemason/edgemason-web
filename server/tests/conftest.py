@@ -48,14 +48,15 @@ def fixture_report() -> dict:
 
 
 @pytest_asyncio.fixture
-async def app_instance():
+async def app_instance(tmp_path: Path):
     base_settings = get_settings()
     settings = Settings(
         database_url=base_settings.database_url,
         public_base_url="http://testserver",
         schema_path=base_settings.schema_path,
+        artifact_dir=tmp_path / "artifacts",
     )
-    app = create_app(settings)
+    app = create_app(settings, start_worker=False)
     engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
     app.state.settings = settings
     app.state.engine = engine
@@ -66,7 +67,9 @@ async def app_instance():
 
     async with engine.begin() as conn:
         await conn.execute(
-            text("TRUNCATE TABLE reports, devices, device_codes, users RESTART IDENTITY CASCADE")
+            text(
+                "TRUNCATE TABLE job_candidates, jobs, artifacts, reports, devices, device_codes, users RESTART IDENTITY CASCADE"
+            )
         )
 
     try:

@@ -12,6 +12,9 @@ coverage.*
 .env.*
 !.env.example
 
+# Artifacts
+artifacts/
+
 # Python
 .venv/
 __pycache__/

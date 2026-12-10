@@ -1,6 +1,19 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, Text, func, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -81,3 +94,91 @@ class Report(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class Artifact(Base):
+    __tablename__ = "artifacts"
+    __table_args__ = (
+        CheckConstraint("kind IN ('model', 'dataset')", name="ck_artifacts_kind"),
+        Index("ix_artifacts_owner_id_upload_id", "owner_id", "upload_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    upload_id: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    path: Mapped[str] = mapped_column(Text, nullable=False)
+    original_filename: Mapped[str | None] = mapped_column(Text, nullable=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','running','succeeded','no_fit','failed','cancelled')",
+            name="ck_jobs_status",
+        ),
+        Index("ix_jobs_owner_id_created_at", "owner_id", text("created_at DESC")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
+    device_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("devices.id"), nullable=False)
+    model_path: Mapped[str] = mapped_column(Text, nullable=False)
+    dataset_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    limit_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    limit_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False)
+    limit_accuracy_drop: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
+    progress_current: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    progress_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    progress_label: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sensitivity_json: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
+    winner_candidate_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class JobCandidate(Base):
+    __tablename__ = "job_candidates"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','running','completed','failed','skipped')",
+            name="ck_job_candidates_status",
+        ),
+        UniqueConstraint("job_id", "recipe", name="uq_job_candidates_job_id_recipe"),
+        Index("ix_job_candidates_job_id", "job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    job_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey("jobs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    recipe: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False)
+    artifact_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    accuracy: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    accuracy_drop: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    latency_p50_ms: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    memory_peak_mb: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    skip_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
