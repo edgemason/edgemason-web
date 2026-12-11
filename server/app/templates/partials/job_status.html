@@ -23,11 +23,11 @@
   <div class="progress-bar" style="width: {{ pct | round(0) }}%;"></div>
 </div>
 <div class="muted">
-  Progress: {{ job.progress_current }} / {{ job.progress_total }}
+  Step {{ job.progress_current }} of {{ job.progress_total }}
   {% if job.progress_label %} — {{ job.progress_label }}{% endif %}
 </div>
 
-{% if not job.winner_candidate_id %}
+{% if candidates | selectattr('status', 'in', ['pending', 'running']) | list %}
 <p class="muted" style="margin-top:0.75rem;">Latency and memory not yet measured; connect your device.</p>
 {% endif %}
 

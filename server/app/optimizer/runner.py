@@ -25,6 +25,10 @@ from app.optimizer.rank import select_winner
 from app.optimizer.sensitivity import run_sensitivity_scan
 from app.storage import job_artifact_path, safe_unlink
 
+# Progress is counted in steps: 3 steps before candidates (dataset validation,
+# baseline accuracy, sensitivity scan), then one step per candidate in MENU.
+PROGRESS_STAGES_BEFORE_CANDIDATES = 3
+
 
 async def _is_cancelled(session_maker: async_sessionmaker[AsyncSession], job_id: int) -> bool:
     async with session_maker() as db:
@@ -107,7 +111,7 @@ async def run_job(
 
             job.status = "running"
             job.progress_current = 0
-            job.progress_total = 8
+            job.progress_total = PROGRESS_STAGES_BEFORE_CANDIDATES + len(MENU)
             job.progress_label = "validating dataset images"
             await db.commit()
 
@@ -352,6 +356,7 @@ async def run_job(
                 job.status = "failed"
                 job.failure_reason = "All candidates failed"
                 job.progress_label = "failed"
+            job.progress_current = job.progress_total
             job.finished_at = datetime.now(UTC)
             await db.commit()
     except Exception as exc:

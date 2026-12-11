@@ -15,6 +15,8 @@ from app.storage import move_to_job_dir
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 
+AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
+
 
 class CreateJobRequest(BaseModel):
     device_id: int
@@ -206,9 +208,9 @@ async def get_job_detail(
         "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
         "note": (
-            None
-            if job.winner_candidate_id is not None
-            else "Latency and memory not yet measured; connect your device."
+            AWAITING_DEVICE_NOTE
+            if any(c.status in ("pending", "running") for c in cands)
+            else None
         ),
     }
 

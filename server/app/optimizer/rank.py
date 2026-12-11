@@ -54,6 +54,7 @@ def select_winner(job: Job, candidates: list[JobCandidate]) -> JobCandidate | No
         job.winner_candidate_id = winner.id
         job.winner_recipe = winner.recipe
         job.progress_label = f"completed (winner: {winner.recipe})"
+        job.progress_current = job.progress_total
         job.finished_at = now
         return winner
 
@@ -61,6 +62,7 @@ def select_winner(job: Job, candidates: list[JobCandidate]) -> JobCandidate | No
     job.winner_candidate_id = None
     job.winner_recipe = None
     job.finished_at = now
+    job.progress_current = job.progress_total
     if completed:
         job.status = "no_fit"
         job.progress_label = _tightest_limit_label(job, completed)
