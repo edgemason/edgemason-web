@@ -15,6 +15,9 @@ coverage.*
 # Artifacts
 artifacts/
 
+# Local device captures (real Pi reports kept locally, not versioned)
+*capture*.json
+
 # Python
 .venv/
 __pycache__/

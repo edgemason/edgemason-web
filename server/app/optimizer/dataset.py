@@ -35,7 +35,7 @@ class ListCalibrationDataReader(CalibrationDataReader):
         self._tensors = tensors
         self._idx = 0
 
-    def get_next(self) -> dict[str, np.ndarray] | None:
+    def get_next(self) -> dict[str, np.ndarray] | None:  # pyright: ignore[reportIncompatibleMethodOverride]
         if self._idx >= len(self._tensors):
             return None
         item = {self._input_name: self._tensors[self._idx]}
