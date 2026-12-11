@@ -125,14 +125,14 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 		tReq.Header.Set("Content-Type", "application/json")
 		tResp, err := deps.httpClient.Do(tReq)
 		if err != nil {
-			fmt.Fprintf(stderr, "pair failed: %v\n", err)
-			return 1, nil
+			fmt.Fprintf(stderr, "transient error, retrying: %v\n", err)
+			continue
 		}
 		tBody, err := io.ReadAll(tResp.Body)
 		tResp.Body.Close()
 		if err != nil {
-			fmt.Fprintf(stderr, "pair failed: %v\n", err)
-			return 1, nil
+			fmt.Fprintf(stderr, "transient error reading response, retrying: %v\n", err)
+			continue
 		}
 
 		if tResp.StatusCode == http.StatusOK {
