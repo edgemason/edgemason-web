@@ -16,12 +16,10 @@ async def test_e2e_measurement_loop_and_winner_ui(client: AsyncClient, app_insta
     m_resp = await client.post(
         "/api/v1/uploads/model",
         files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-        headers={"X-Dev-User": "alice"},
     )
     d_resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
 
     job_id = (
@@ -35,7 +33,6 @@ async def test_e2e_measurement_loop_and_winner_ui(client: AsyncClient, app_insta
                 "limit_memory_mb": 500,
                 "limit_accuracy_drop": 0.05,
             },
-            headers={"X-Dev-User": "alice"},
         )
     ).json()["job_id"]
 
@@ -81,12 +78,12 @@ async def test_e2e_measurement_loop_and_winner_ui(client: AsyncClient, app_insta
         measured += 1
 
     assert measured >= 3
-    detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})).json()
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert detail["status"] == "succeeded"
     assert detail["winner_candidate_id"] is not None
     assert detail["winner_recipe"] == "fp32"
 
-    html = (await client.get(f"/jobs/{job_id}?u=alice")).text
+    html = (await client.get(f"/jobs/{job_id}")).text
     assert "Recommended" in html
     assert "12.5 ms" in html
     assert "140.0 MB" in html

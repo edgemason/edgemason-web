@@ -3,12 +3,12 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError
-from app.models import Device, DeviceCode, User
+from app.models import Device, DeviceCode
 from app.security import (
     generate_device_code,
     generate_device_token,
@@ -31,13 +31,6 @@ class DeviceTokenRequest(BaseModel):
 
 class PairRequest(BaseModel):
     user_code: str
-
-
-def require_dev_user(request: Request) -> str:
-    handle = request.headers.get("X-Dev-User", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    return handle
 
 
 @router.post("/device/code")
@@ -128,20 +121,11 @@ async def exchange_device_token(
 @router.post("/pair")
 async def pair_device(
     body: PairRequest,
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
     now = datetime.now(UTC)
     normalized = normalize_user_code(body.user_code)
-
-    upsert_stmt = (
-        pg_insert(User)
-        .values(handle=handle)
-        .on_conflict_do_update(index_elements=[User.handle], set_={"handle": handle})
-        .returning(User.id)
-    )
-    owner_id = (await db.execute(upsert_stmt)).scalar_one()
 
     stmt = (
         select(DeviceCode)
@@ -158,7 +142,7 @@ async def pair_device(
         raise ProblemError(404, "code_not_found_or_expired", "Pairing code not found or expired")
 
     code_row.status = "approved"
-    code_row.owner_id = owner_id
+    code_row.owner_id = user.id
     await db.commit()
 
     return {"paired": True}

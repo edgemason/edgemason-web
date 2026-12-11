@@ -17,7 +17,6 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
     m_resp = await client.post(
         "/api/v1/uploads/model",
         files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-        headers={"X-Dev-User": "alice"},
     )
     assert m_resp.status_code == 200
     model_upload_id = m_resp.json()["upload_id"]
@@ -25,7 +24,6 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
     d_resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert d_resp.status_code == 200
     dataset_upload_id = d_resp.json()["upload_id"]
@@ -40,14 +38,13 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
             "limit_memory_mb": 500,
             "limit_accuracy_drop": 0.05,
         },
-        headers={"X-Dev-User": "alice"},
     )
     assert job_resp.status_code == 201
     job_id = job_resp.json()["job_id"]
 
     await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
-    detail = await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})
+    detail = await client.get(f"/api/v1/jobs/{job_id}")
     assert detail.status_code == 200
     body = detail.json()
     assert body["status"] == "succeeded"
@@ -59,17 +56,17 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
         assert cand["accuracy"] is not None and cand["accuracy"] > 0.8
         assert cand["latency_p50_ms"] is None
         assert cand["memory_peak_mb"] is None
-        dl = await client.get(cand["download_url"], headers={"X-Dev-User": "alice"})
+        dl = await client.get(cand["download_url"])
         assert dl.status_code == 200
         loaded = onnx.load_from_string(dl.content)
         assert len(loaded.graph.node) > 0
 
     # Check UI pages render cleanly
-    list_html = await client.get("/jobs?u=alice")
+    list_html = await client.get("/jobs")
     assert list_html.status_code == 200
     assert f"#{job_id}" in list_html.text
 
-    detail_html = await client.get(f"/jobs/{job_id}?u=alice")
+    detail_html = await client.get(f"/jobs/{job_id}")
     assert detail_html.status_code == 200
     assert "fp32" in detail_html.text
     assert "int8_full" in detail_html.text

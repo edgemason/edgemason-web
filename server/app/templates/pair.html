@@ -2,35 +2,30 @@
 {% block title %}Pair device — EdgeMason{% endblock %}
 {% block content %}
 <h1>Pair a device</h1>
-{% if not dev_user %}
-  <p class="muted">no dev user; append <code>?u=alice</code></p>
-{% else %}
-  <form id="pair-form">
-    <label for="user_code">Enter pairing code:</label><br>
-    <input id="user_code" name="user_code" type="text" placeholder="ABCD-1234" required>
-    <button type="submit">Pair</button>
-  </form>
-  <p id="pair-result"></p>
-  <script>
-    document.getElementById("pair-form").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const code = document.getElementById("user_code").value;
-      const res = await fetch("/api/v1/pair", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Dev-User": "{{ dev_user }}"
-        },
-        body: JSON.stringify({ user_code: code })
-      });
-      const out = document.getElementById("pair-result");
-      const data = await res.json();
-      if (res.ok) {
-        out.textContent = "Paired! You can return to the dashboard.";
-      } else {
-        out.textContent = data.error_description || data.error || "Pairing failed";
-      }
+<form id="pair-form">
+  <label for="user_code">Enter pairing code:</label><br>
+  <input id="user_code" name="user_code" type="text" placeholder="ABCD-1234" required>
+  <button type="submit">Pair</button>
+</form>
+<p id="pair-result"></p>
+<script>
+  document.getElementById("pair-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = document.getElementById("user_code").value;
+    const res = await fetch("/api/v1/pair", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ user_code: code })
     });
-  </script>
-{% endif %}
+    const out = document.getElementById("pair-result");
+    const data = await res.json();
+    if (res.ok) {
+      out.textContent = "Paired! You can return to the dashboard.";
+    } else {
+      out.textContent = data.error_description || data.error || "Pairing failed";
+    }
+  });
+</script>
 {% endblock %}

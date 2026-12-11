@@ -1,29 +1,20 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError
-from app.models import Device, Report, User
-from app.routes.pairing import require_dev_user
+from app.models import Device, Report
 
 router = APIRouter(prefix="/api/v1", tags=["devices"])
 
 
-async def _get_user_by_handle(db: AsyncSession, handle: str) -> User | None:
-    stmt = select(User).where(User.handle == handle)
-    return (await db.execute(stmt)).scalar_one_or_none()
-
-
 @router.get("/devices")
 async def list_devices(
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
-    user = await _get_user_by_handle(db, handle)
-    if user is None:
-        return {"devices": []}
 
     devices_stmt = (
         select(Device)
@@ -66,13 +57,9 @@ async def list_devices(
 @router.get("/devices/{device_id}")
 async def get_device_detail(
     device_id: int,
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
-    user = await _get_user_by_handle(db, handle)
-    if user is None:
-        raise ProblemError(404, "device_not_found", "Device not found")
 
     dev_stmt = select(Device).where(Device.id == device_id, Device.owner_id == user.id)
     dev = (await db.execute(dev_stmt)).scalar_one_or_none()

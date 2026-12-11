@@ -39,7 +39,6 @@ async def test_fingerprint_set_and_serial_stripped(
 
     detail = await client.get(
         f"/api/v1/devices/{device_id}",
-        headers={"X-Dev-User": "alice"},
     )
     assert detail.status_code == 200
     assert "10000000abcdef12" not in detail.text

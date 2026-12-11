@@ -3,14 +3,10 @@
 {% block content %}
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
   <h1 style="margin:0;">Devices</h1>
-  {% if dev_user %}
-    <a class="btn" href="/jobs/new?u={{ dev_user }}">Start a job</a>
-  {% endif %}
+  <a class="btn" href="/jobs/new">Start a job</a>
 </div>
-{% if not dev_user %}
-  <p class="muted">no dev user; append <code>?u=alice</code> to the URL.</p>
-{% elif not devices %}
-  <p class="muted">No paired devices yet. <a href="/pair?u={{ dev_user }}">Pair a device</a>.</p>
+{% if not devices %}
+  <p class="muted">No paired devices yet. <a href="/pair">Pair a device</a>.</p>
 {% else %}
   {% for device in devices %}
   <div class="card"

@@ -6,11 +6,11 @@ from sqlalchemy import update
 
 from app.models import DeviceCode
 from app.security import hash_device_code
-from tests.conftest import pair_device
+from tests.conftest import pair_device, set_auth_user
 
 
 @pytest.mark.asyncio
-async def test_pairing_happy_path(client: AsyncClient) -> None:
+async def test_pairing_happy_path(client: AsyncClient, app_instance) -> None:
     code_resp = await client.post("/api/v1/device/code")
     assert code_resp.status_code == 200
     data = code_resp.json()
@@ -27,10 +27,10 @@ async def test_pairing_happy_path(client: AsyncClient) -> None:
     assert pending_resp.headers["content-type"].startswith("application/problem+json")
     assert pending_resp.json()["error"] == "authorization_pending"
 
+    set_auth_user(app_instance, "priya")
     pair_resp = await client.post(
         "/api/v1/pair",
         json={"user_code": data["user_code"].lower().replace("-", "")},
-        headers={"X-Dev-User": "priya"},
     )
     assert pair_resp.status_code == 200
     assert pair_resp.json() == {"paired": True}
@@ -61,10 +61,10 @@ async def test_pairing_expired(client: AsyncClient, app_instance) -> None:
         )
         await session.commit()
 
+    set_auth_user(app_instance, "priya")
     pair_resp = await client.post(
         "/api/v1/pair",
         json={"user_code": data["user_code"]},
-        headers={"X-Dev-User": "priya"},
     )
     assert pair_resp.status_code == 404
     assert pair_resp.json()["error"] == "code_not_found_or_expired"
@@ -88,14 +88,14 @@ async def test_pairing_wrong_device_code(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_pairing_double_redeem(client: AsyncClient) -> None:
+async def test_pairing_double_redeem(client: AsyncClient, app_instance) -> None:
     code_resp = await client.post("/api/v1/device/code")
     data = code_resp.json()
 
+    set_auth_user(app_instance, "priya")
     await client.post(
         "/api/v1/pair",
         json={"user_code": data["user_code"]},
-        headers={"X-Dev-User": "priya"},
     )
 
     first = await client.post("/api/v1/device/token", json={"device_code": data["device_code"]})
@@ -107,13 +107,14 @@ async def test_pairing_double_redeem(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_pairing_missing_dev_user(client: AsyncClient) -> None:
+async def test_pairing_requires_auth(client: AsyncClient, app_instance) -> None:
+    set_auth_user(app_instance, None)
     code_resp = await client.post("/api/v1/device/code")
     data = code_resp.json()
 
     resp = await client.post("/api/v1/pair", json={"user_code": data["user_code"]})
     assert resp.status_code == 401
-    assert resp.json()["error"] == "no_dev_user"
+    assert resp.json()["detail"] == "not_signed_in"
 
 
 @pytest.mark.asyncio

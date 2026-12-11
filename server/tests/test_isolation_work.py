@@ -12,7 +12,7 @@ async def test_device_isolation_on_work_endpoints(client: AsyncClient, app_insta
     dev_b, _ = await pair_device(client, "bob")
 
     async with app_instance.state.session_maker() as db:
-        bob = (await db.execute(select(User).where(User.handle == "bob"))).scalar_one()
+        bob = (await db.execute(select(User).where(User.clerk_user_id == "user_bob"))).scalar_one()
         job = Job(
             owner_id=bob.id,
             device_id=dev_b,

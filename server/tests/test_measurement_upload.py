@@ -14,7 +14,7 @@ async def test_measurement_upload_completed_failed_and_stale(
     dev_id, token = await pair_device(client, "alice")
 
     async with app_instance.state.session_maker() as db:
-        user = (await db.execute(select(User).where(User.handle == "alice"))).scalar_one()
+        user = (await db.execute(select(User).where(User.clerk_user_id == "user_alice"))).scalar_one()
         job = Job(
             owner_id=user.id,
             device_id=dev_id,

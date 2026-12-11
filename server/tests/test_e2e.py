@@ -22,7 +22,6 @@ async def test_e2e_pair_report_and_dashboard(
     # Check API list
     devices_resp = await client.get(
         "/api/v1/devices",
-        headers={"X-Dev-User": "alice"},
     )
     assert devices_resp.status_code == 200
     devices = devices_resp.json()["devices"]
@@ -32,7 +31,7 @@ async def test_e2e_pair_report_and_dashboard(
     assert devices[0]["status"] == fixture_report["verdict"]["status"]
 
     # Check GET / HTML contains device name and any WARN/BLOCK codes from the fixture
-    html_resp = await client.get("/?u=alice")
+    html_resp = await client.get("/")
     assert html_resp.status_code == 200
     html = html_resp.text
     assert expected_name in html
@@ -42,7 +41,6 @@ async def test_e2e_pair_report_and_dashboard(
     # Check HTMX detail fragment
     frag_resp = await client.get(
         f"/devices/{device_id}",
-        headers={"X-Dev-User": "alice"},
     )
     assert frag_resp.status_code == 200
     assert fixture_report["device"]["model"] in frag_resp.text

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Sign in – EdgeMason{% endblock %}
+{% block content %}
+  <div id="sign-in"></div>
+  <script>
+    window.addEventListener("load", async () => {
+      const Clerk = window.Clerk;
+      await Clerk.load({ signInUrl: "/sign-in" });
+      Clerk.mountSignIn(document.getElementById("sign-in"), {
+        afterSignInUrl: "/",
+        afterSignUpUrl: "/",
+      });
+    });
+  </script>
+{% endblock %}

@@ -12,7 +12,7 @@
   {% if job.status in ('pending', 'running') %}
     <button class="btn btn-danger"
             type="button"
-            onclick="fetch('/api/v1/jobs/{{ job.id }}/cancel', { method: 'POST', headers: { 'X-Dev-User': '{{ dev_user }}' } }).then(() => window.location.reload())">
+            onclick="fetch('/api/v1/jobs/{{ job.id }}/cancel', { method: 'POST' }).then(() => window.location.reload())">
       Cancel job
     </button>
   {% endif %}
@@ -71,7 +71,7 @@
       <td>{{ "%.1f MB" | format(c.memory_peak_mb) if c.memory_peak_mb is not none else "—" }}</td>
       <td>
         {% if c.status == 'completed' and c.artifact_path %}
-          <a href="/api/v1/jobs/{{ job.id }}/candidates/{{ c.id }}/download?u={{ dev_user }}">Download .onnx</a>
+          <a href="/api/v1/jobs/{{ job.id }}/candidates/{{ c.id }}/download">Download .onnx</a>
         {% elif c.skip_reason %}
           <span class="muted">{{ c.skip_reason }}</span>
         {% elif c.failure_reason %}

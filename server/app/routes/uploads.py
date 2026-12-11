@@ -6,29 +6,18 @@ import zipfile
 
 from fastapi import APIRouter, Depends, File, Request, UploadFile
 import onnx
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError
-from app.models import Artifact, User
-from app.routes.pairing import require_dev_user
+from app.models import Artifact
 from app.storage import safe_unlink, stream_upload_to_tmp
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 MAX_DATASET_BYTES = 2 * 1024 * 1024 * 1024
-
-
-async def _upsert_dev_user(db: AsyncSession, handle: str) -> int:
-    stmt = (
-        pg_insert(User)
-        .values(handle=handle)
-        .on_conflict_do_update(index_elements=[User.handle], set_={"handle": handle})
-        .returning(User.id)
-    )
-    return (await db.execute(stmt)).scalar_one()
 
 
 def _validate_onnx_file(path: Path, filename: str | None) -> None:
@@ -122,10 +111,10 @@ def _validate_dataset_zip(path: Path) -> None:
 @router.post("/model")
 async def upload_model(
     request: Request,
+    user: CurrentUser,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
     artifact_dir = request.app.state.settings.artifact_dir
     tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".onnx", MAX_MODEL_BYTES)
 
@@ -135,12 +124,11 @@ async def upload_model(
         safe_unlink(tmp_path)
         raise
 
-    owner_id = await _upsert_dev_user(db, handle)
     upload_id = "u_" + secrets.token_urlsafe(16)
     db.add(
         Artifact(
             upload_id=upload_id,
-            owner_id=owner_id,
+            owner_id=user.id,
             kind="model",
             path=str(tmp_path),
             original_filename=file.filename,
@@ -154,10 +142,10 @@ async def upload_model(
 @router.post("/dataset")
 async def upload_dataset(
     request: Request,
+    user: CurrentUser,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
     artifact_dir = request.app.state.settings.artifact_dir
     tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".zip", MAX_DATASET_BYTES)
 
@@ -167,12 +155,11 @@ async def upload_dataset(
         safe_unlink(tmp_path)
         raise
 
-    owner_id = await _upsert_dev_user(db, handle)
     upload_id = "u_" + secrets.token_urlsafe(16)
     db.add(
         Artifact(
             upload_id=upload_id,
-            owner_id=owner_id,
+            owner_id=user.id,
             kind="dataset",
             path=str(tmp_path),
             original_filename=file.filename,

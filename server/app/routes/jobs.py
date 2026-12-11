@@ -7,10 +7,10 @@ from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError
-from app.models import Artifact, Device, Job, JobCandidate, User
-from app.routes.pairing import require_dev_user
+from app.models import Artifact, Device, Job, JobCandidate
 from app.storage import move_to_job_dir
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
@@ -27,22 +27,13 @@ class CreateJobRequest(BaseModel):
     limit_accuracy_drop: float
 
 
-async def _get_user(db: AsyncSession, handle: str) -> User | None:
-    return (await db.execute(select(User).where(User.handle == handle))).scalar_one_or_none()
-
-
 @router.post("", status_code=201)
 async def create_job(
     body: CreateJobRequest,
     request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    user = await _get_user(db, handle)
-    if user is None:
-        raise ProblemError(404, "not_found", "User has no paired devices or uploads")
 
     device = (
         await db.execute(
@@ -108,15 +99,9 @@ async def create_job(
 
 @router.get("")
 async def list_jobs(
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    user = await _get_user(db, handle)
-    if user is None:
-        return {"jobs": []}
 
     jobs = (
         await db.execute(
@@ -148,15 +133,9 @@ async def list_jobs(
 @router.get("/{job_id}")
 async def get_job_detail(
     job_id: int,
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    user = await _get_user(db, handle)
-    if user is None:
-        raise ProblemError(404, "job_not_found", "Job not found")
 
     job = (
         await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
@@ -219,15 +198,9 @@ async def get_job_detail(
 async def download_candidate(
     job_id: int,
     candidate_id: int,
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    user = await _get_user(db, handle)
-    if user is None:
-        raise ProblemError(404, "job_not_found", "Job not found")
 
     row = (
         await db.execute(
@@ -257,15 +230,9 @@ async def download_candidate(
 @router.post("/{job_id}/cancel")
 async def cancel_job(
     job_id: int,
-    request: Request,
+    user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
-    if not handle:
-        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
-    user = await _get_user(db, handle)
-    if user is None:
-        raise ProblemError(404, "job_not_found", "Job not found")
 
     job = (
         await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
