@@ -15,6 +15,8 @@ from app.storage import move_to_job_dir
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 
+AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
+
 
 class CreateJobRequest(BaseModel):
     device_id: int
@@ -35,7 +37,9 @@ async def create_job(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
+    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
+    if not handle:
+        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
     user = await _get_user(db, handle)
     if user is None:
         raise ProblemError(404, "not_found", "User has no paired devices or uploads")
@@ -107,7 +111,9 @@ async def list_jobs(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
+    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
+    if not handle:
+        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
     user = await _get_user(db, handle)
     if user is None:
         return {"jobs": []}
@@ -145,7 +151,9 @@ async def get_job_detail(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
+    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
+    if not handle:
+        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
     user = await _get_user(db, handle)
     if user is None:
         raise ProblemError(404, "job_not_found", "Job not found")
@@ -196,8 +204,14 @@ async def get_job_detail(
             for c in cands
         ],
         "winner_id": job.winner_candidate_id,
+        "winner_candidate_id": job.winner_candidate_id,
+        "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
-        "note": "Latency and memory not yet measured; connect your device.",
+        "note": (
+            AWAITING_DEVICE_NOTE
+            if any(c.status in ("pending", "running") for c in cands)
+            else None
+        ),
     }
 
 
@@ -208,7 +222,9 @@ async def download_candidate(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> FileResponse:
-    handle = require_dev_user(request)
+    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
+    if not handle:
+        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
     user = await _get_user(db, handle)
     if user is None:
         raise ProblemError(404, "job_not_found", "Job not found")
@@ -244,7 +260,9 @@ async def cancel_job(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    handle = require_dev_user(request)
+    handle = request.headers.get("X-Dev-User", "").strip() or request.cookies.get("dev_user", "").strip()
+    if not handle:
+        raise ProblemError(401, "no_dev_user", "X-Dev-User header is required")
     user = await _get_user(db, handle)
     if user is None:
         raise ProblemError(404, "job_not_found", "Job not found")

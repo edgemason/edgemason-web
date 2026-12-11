@@ -45,7 +45,7 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
     assert job_resp.status_code == 201
     job_id = job_resp.json()["job_id"]
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     detail = await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})
     assert detail.status_code == 200

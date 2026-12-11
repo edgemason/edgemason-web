@@ -39,7 +39,7 @@ async def test_no_fit_preserves_candidates_and_notes_limit(client: AsyncClient, 
     assert job_resp.status_code == 201
     job_id = job_resp.json()["job_id"]
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})).json()
     assert detail["status"] == "no_fit"

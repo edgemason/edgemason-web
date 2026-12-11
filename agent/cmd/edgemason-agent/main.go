@@ -50,6 +50,14 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 		return handleCommand(stderr, func() (int, error) {
 			return runReport(args[1:], src, stderr, defaultPairDeps())
 		})
+	case "setup":
+		return handleCommand(stderr, func() (int, error) {
+			return runSetup(args[1:], os.Stdin, stdout, stderr)
+		})
+	case "work":
+		return handleCommand(stderr, func() (int, error) {
+			return runWork(args[1:], stdout, stderr, defaultWorkDeps())
+		})
 	default:
 		fmt.Fprintf(stderr, "ERR_USAGE: unknown command %q\n", args[0])
 		usage(stderr)

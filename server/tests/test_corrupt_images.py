@@ -52,7 +52,7 @@ async def test_corrupt_calibration_image_aborts_job(client: AsyncClient, app_ins
         )
     ).json()["job_id"]
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})).json()
     assert detail["status"] == "failed"
@@ -91,7 +91,7 @@ async def test_corrupt_eval_image_is_skipped_and_job_succeeds(client: AsyncClien
         )
     ).json()["job_id"]
 
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir)
+    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
 
     detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})).json()
     assert detail["status"] == "succeeded"

@@ -14,5 +14,5 @@ func (e *usageError) Error() string {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent pair --server <url>\n       edgemason-agent report [--server <url>]\n       edgemason-agent --version\n")
+	fmt.Fprint(w, "Usage: edgemason-agent doctor [--json] [--no-color]\n       edgemason-agent pair --server <url>\n       edgemason-agent report [--server <url>]\n       edgemason-agent setup\n       edgemason-agent work\n       edgemason-agent --version\n")
 }
