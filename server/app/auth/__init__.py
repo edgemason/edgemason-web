@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from clerk_backend_api import Clerk
 from clerk_backend_api.security.types import AuthenticateRequestOptions
@@ -16,7 +16,7 @@ def _get_clerk_client(settings: Settings) -> Clerk:
     return Clerk(bearer_auth=settings.clerk_secret_key or None)
 
 
-def _reject(request: Request) -> None:
+def _reject(request: Request) -> NoReturn:
     accept = request.headers.get("accept", "")
     if "text/html" in accept:
         raise HTTPException(
