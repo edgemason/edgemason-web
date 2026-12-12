@@ -27,6 +27,7 @@ def upgrade() -> None:
     op.execute("DELETE FROM jobs")
     op.execute("DELETE FROM artifacts")
     op.execute("DELETE FROM device_codes")
+    op.execute("DELETE FROM devices")
     op.execute("DELETE FROM users")
 
     op.drop_column("users", "handle")
