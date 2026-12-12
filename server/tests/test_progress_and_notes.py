@@ -1,7 +1,9 @@
 from httpx import AsyncClient
 import pytest
 
-from app.models import Device, Job, JobCandidate, User
+from app.auth.upsert import upsert_user
+from app.models import Device, Job, JobCandidate
+from tests.conftest import set_auth_user
 from app.optimizer.quantize import MENU
 from app.optimizer.runner import PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.optimizer.rank import select_winner
@@ -12,9 +14,12 @@ from app.security import hash_device_token
 async def _seed_job(app_instance, handle: str, status: str, cand_statuses: dict[str, str]) -> int:
     """Insert a user, a device and a job whose candidates have the given statuses."""
     async with app_instance.state.session_maker() as session:
-        user = User(handle=handle)
-        session.add(user)
-        await session.flush()
+        user = await upsert_user(
+            session,
+            clerk_user_id=f"user_{handle}",
+            email=f"{handle}@example.com",
+            email_verified=True,
+        )
         device = Device(
             owner_id=user.id,
             name="seed-device",
@@ -85,12 +90,13 @@ def test_terminal_states_fill_progress_bar() -> None:
 async def test_note_hidden_once_no_candidate_is_waiting(client: AsyncClient, app_instance) -> None:
     all_done = {recipe: "completed" for recipe in MENU}
     job_id = await _seed_job(app_instance, "carol", "no_fit", all_done)
+    set_auth_user(app_instance, "carol")
 
-    api = await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "carol"})
+    api = await client.get(f"/api/v1/jobs/{job_id}")
     assert api.status_code == 200
     assert api.json()["note"] is None
 
-    page = await client.get(f"/jobs/{job_id}?u=carol")
+    page = await client.get(f"/jobs/{job_id}")
     assert page.status_code == 200
     assert AWAITING_DEVICE_NOTE not in page.text
     assert f"Step 8 of 8" in page.text
@@ -101,9 +107,10 @@ async def test_note_shown_while_a_candidate_is_waiting(client: AsyncClient, app_
     statuses = {recipe: "completed" for recipe in MENU}
     statuses[MENU[-1]] = "pending"
     job_id = await _seed_job(app_instance, "dave", "running", statuses)
+    set_auth_user(app_instance, "dave")
 
-    api = await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "dave"})
+    api = await client.get(f"/api/v1/jobs/{job_id}")
     assert api.json()["note"] == AWAITING_DEVICE_NOTE
 
-    page = await client.get(f"/jobs/{job_id}?u=dave")
+    page = await client.get(f"/jobs/{job_id}")
     assert AWAITING_DEVICE_NOTE in page.text

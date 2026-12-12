@@ -10,6 +10,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
+from app.auth import current_user
+from app.auth.upsert import upsert_user
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.main import create_app
@@ -47,6 +49,24 @@ def fixture_report() -> dict:
     return synthesize_fixture_report("pi5-64-healthy")
 
 
+def set_auth_user(app, handle: str | None) -> None:
+    """Override current_user in tests; pass None to restore real Clerk auth."""
+    if handle is None:
+        app.dependency_overrides.pop(current_user, None)
+        return
+
+    async def _override():
+        async with app.state.session_maker() as db:
+            return await upsert_user(
+                db,
+                clerk_user_id=f"user_{handle}",
+                email=f"{handle}@example.com",
+                email_verified=True,
+            )
+
+    app.dependency_overrides[current_user] = _override
+
+
 @pytest_asyncio.fixture
 async def app_instance(tmp_path: Path):
     base_settings = get_settings()
@@ -55,6 +75,9 @@ async def app_instance(tmp_path: Path):
         public_base_url="http://testserver",
         schema_path=base_settings.schema_path,
         artifact_dir=tmp_path / "artifacts",
+        clerk_secret_key=base_settings.clerk_secret_key or "test_secret_placeholder",
+        clerk_publishable_key=base_settings.clerk_publishable_key or "test_publishable_placeholder",
+        clerk_frontend_api=base_settings.clerk_frontend_api or "https://example.clerk.accounts.dev",
     )
     app = create_app(settings, start_worker=False)
     engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
@@ -64,6 +87,7 @@ async def app_instance(tmp_path: Path):
     from app.schema import load_report_validator
 
     app.state.report_validator = load_report_validator(settings.schema_path)
+    set_auth_user(app, "alice")
 
     async with engine.begin() as conn:
         await conn.execute(
@@ -75,6 +99,7 @@ async def app_instance(tmp_path: Path):
     try:
         yield app
     finally:
+        app.dependency_overrides.clear()
         await engine.dispose()
 
 
@@ -86,6 +111,10 @@ async def client(app_instance) -> AsyncIterator[AsyncClient]:
 
 
 async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:
+    app = getattr(getattr(client, "_transport", None), "app", None)
+    if app is not None:
+        set_auth_user(app, user_handle)
+
     code_resp = await client.post("/api/v1/device/code")
     assert code_resp.status_code == 200
     code_data = code_resp.json()
@@ -93,7 +122,6 @@ async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:
     pair_resp = await client.post(
         "/api/v1/pair",
         json={"user_code": code_data["user_code"]},
-        headers={"X-Dev-User": user_handle},
     )
     assert pair_resp.status_code == 200
     assert pair_resp.json() == {"paired": True}

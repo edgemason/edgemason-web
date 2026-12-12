@@ -25,7 +25,7 @@ async def test_work_fetch_204_then_200_and_last_seen_bumped(
         assert dev.last_seen_at is not None
         first_seen = dev.last_seen_at
 
-        user = (await db.execute(select(User).where(User.handle == "alice"))).scalar_one()
+        user = (await db.execute(select(User).where(User.clerk_user_id == "user_alice"))).scalar_one()
         job = Job(
             owner_id=user.id,
             device_id=device_id,

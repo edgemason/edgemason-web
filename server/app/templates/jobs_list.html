@@ -3,15 +3,11 @@
 {% block content %}
 <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem;">
   <h1 style="margin:0;">Optimization Jobs</h1>
-  {% if dev_user %}
-    <a class="btn" href="/jobs/new?u={{ dev_user }}">Start a job</a>
-  {% endif %}
+  <a class="btn" href="/jobs/new">Start a job</a>
 </div>
 
-{% if not dev_user %}
-  <p class="muted">no dev user; append <code>?u=alice</code> to the URL.</p>
-{% elif not jobs %}
-  <p class="muted">No optimization jobs yet. <a href="/jobs/new?u={{ dev_user }}">Start a job</a>.</p>
+{% if not jobs %}
+  <p class="muted">No optimization jobs yet. <a href="/jobs/new">Start a job</a>.</p>
 {% else %}
   <table>
     <thead>
@@ -26,7 +22,7 @@
     <tbody>
       {% for job in jobs %}
       <tr>
-        <td><a href="/jobs/{{ job.id }}?u={{ dev_user }}">#{{ job.id }}</a></td>
+        <td><a href="/jobs/{{ job.id }}">#{{ job.id }}</a></td>
         <td>#{{ job.device_id }}</td>
         <td><span class="badge badge-{{ job.status }}">{{ job.status }}</span></td>
         <td>{{ job.progress_current }} / {{ job.progress_total }}{% if job.progress_label %} — {{ job.progress_label }}{% endif %}</td>

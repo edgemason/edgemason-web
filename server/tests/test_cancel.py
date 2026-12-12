@@ -21,12 +21,10 @@ async def test_cancel_running_job_stops_before_next_candidate(
     m_resp = await client.post(
         "/api/v1/uploads/model",
         files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-        headers={"X-Dev-User": "alice"},
     )
     d_resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
 
     job_id = (
@@ -40,7 +38,6 @@ async def test_cancel_running_job_stops_before_next_candidate(
                 "limit_memory_mb": 500,
                 "limit_accuracy_drop": 0.05,
             },
-            headers={"X-Dev-User": "alice"},
         )
     ).json()["job_id"]
 
@@ -68,14 +65,13 @@ async def test_cancel_running_job_stops_before_next_candidate(
 
     cancel_resp = await client.post(
         f"/api/v1/jobs/{job_id}/cancel",
-        headers={"X-Dev-User": "alice"},
     )
     assert cancel_resp.status_code == 200
     assert cancel_resp.json()["status"] == "cancelled"
 
     await task
 
-    detail = (await client.get(f"/api/v1/jobs/{job_id}", headers={"X-Dev-User": "alice"})).json()
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert detail["status"] == "cancelled"
     by_recipe = {c["recipe"]: c for c in detail["candidates"]}
     assert by_recipe["fp32"]["status"] == "completed"

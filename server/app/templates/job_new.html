@@ -2,10 +2,8 @@
 {% block title %}Start a job — EdgeMason{% endblock %}
 {% block content %}
 <h1>Start an optimization job</h1>
-{% if not dev_user %}
-  <p class="muted">no dev user; append <code>?u=alice</code> to the URL.</p>
-{% elif not devices %}
-  <p class="muted">No paired devices found. <a href="/pair?u={{ dev_user }}">Pair a device</a> first.</p>
+{% if not devices %}
+  <p class="muted">No paired devices found. <a href="/pair">Pair a device</a> first.</p>
 {% else %}
   <form id="new-job-form" style="display:grid; gap:0.85rem; max-width:480px;">
     <label>
@@ -46,26 +44,25 @@
       e.preventDefault();
       const statusEl = document.getElementById("job-form-status");
       const form = e.target;
-      const headers = { "X-Dev-User": "{{ dev_user }}" };
       try {
         statusEl.textContent = "Uploading ONNX model...";
         const mFd = new FormData();
         mFd.append("file", form.model.files[0]);
-        const mRes = await fetch("/api/v1/uploads/model", { method: "POST", headers, body: mFd });
+        const mRes = await fetch("/api/v1/uploads/model", { method: "POST", body: mFd });
         const mData = await mRes.json();
         if (!mRes.ok) throw new Error(mData.error_description || mData.error);
 
         statusEl.textContent = "Uploading dataset ZIP...";
         const dFd = new FormData();
         dFd.append("file", form.dataset.files[0]);
-        const dRes = await fetch("/api/v1/uploads/dataset", { method: "POST", headers, body: dFd });
+        const dRes = await fetch("/api/v1/uploads/dataset", { method: "POST", body: dFd });
         const dData = await dRes.json();
         if (!dRes.ok) throw new Error(dData.error_description || dData.error);
 
         statusEl.textContent = "Creating job...";
         const jRes = await fetch("/api/v1/jobs", {
           method: "POST",
-          headers: { ...headers, "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             device_id: Number(form.device_id.value),
             model_upload_id: mData.upload_id,
@@ -77,7 +74,7 @@
         });
         const jData = await jRes.json();
         if (!jRes.ok) throw new Error(jData.error_description || jData.error);
-        window.location.href = `/jobs/${jData.job_id}?u={{ dev_user }}`;
+        window.location.href = `/jobs/${jData.job_id}`;
       } catch (err) {
         statusEl.textContent = "Error: " + err.message;
       }

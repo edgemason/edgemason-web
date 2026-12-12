@@ -18,12 +18,10 @@ async def test_dataset_deleted_and_artifacts_persist(client: AsyncClient, app_in
     m_resp = await client.post(
         "/api/v1/uploads/model",
         files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-        headers={"X-Dev-User": "alice"},
     )
     d_resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
 
     job_id = (
@@ -37,7 +35,6 @@ async def test_dataset_deleted_and_artifacts_persist(client: AsyncClient, app_in
                 "limit_memory_mb": 500,
                 "limit_accuracy_drop": 0.05,
             },
-            headers={"X-Dev-User": "alice"},
         )
     ).json()["job_id"]
 

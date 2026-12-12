@@ -5,6 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}EdgeMason{% endblock %}</title>
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script
+    async
+    crossorigin="anonymous"
+    data-clerk-publishable-key="{{ clerk_publishable_key }}"
+    src="{{ clerk_frontend_api }}/npm/@clerk/clerk-js@latest/dist/clerk.browser.js"
+    type="text/javascript">
+  </script>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 820px; margin: 2rem auto; padding: 0 1rem; color: #111827; }
     header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e5e7eb; padding-bottom: 0.75rem; margin-bottom: 1.5rem; }
@@ -35,11 +42,19 @@
       <a href="/">Devices</a>
       <a href="/jobs">Jobs</a>
       <a href="/pair">Pair device</a>
-      {% if dev_user %}<span class="muted">user: {{ dev_user }}</span>{% endif %}
+      {% if user %}<div id="user-button" style="display:inline-block; vertical-align:middle;"></div>{% endif %}
     </nav>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
+  <script>
+    window.addEventListener("load", async () => {
+      if (!window.Clerk) return;
+      await window.Clerk.load();
+      const el = document.getElementById("user-button");
+      if (el) window.Clerk.mountUserButton(el, { afterSignOutUrl: "/" });
+    });
+  </script>
 </body>
 </html>

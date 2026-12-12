@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler
-from app.routes import devices, jobs, pages, pairing, reports, uploads, work
+from app.routes import auth, devices, jobs, pages, pairing, reports, uploads, work
 from app.schema import load_report_validator
 from app.worker import run_worker_loop
 
@@ -50,6 +50,12 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         return response
 
     app.add_exception_handler(ProblemError, problem_error_handler)
+
+    @app.get("/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    app.include_router(auth.router)
     app.include_router(pairing.router)
     app.include_router(reports.router)
     app.include_router(devices.router)

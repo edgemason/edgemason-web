@@ -18,7 +18,6 @@ async def test_dataset_not_valid_zip(client: AsyncClient) -> None:
     resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("bad.zip", b"not-a-zip", "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "dataset_not_valid_zip"
@@ -30,7 +29,6 @@ async def test_dataset_missing_split(client: AsyncClient) -> None:
     resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("ds.zip", payload, "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert resp.status_code == 400
     err = resp.json()
@@ -47,7 +45,6 @@ async def test_dataset_class_mismatch(client: AsyncClient) -> None:
     resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("ds.zip", _zip_bytes(entries), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert resp.status_code == 400
     err = resp.json()
@@ -63,7 +60,6 @@ async def test_dataset_calibration_too_small(client: AsyncClient) -> None:
     resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("ds.zip", _zip_bytes(entries), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert resp.status_code == 400
     err = resp.json()
@@ -79,7 +75,6 @@ async def test_dataset_splits_overlap(client: AsyncClient) -> None:
     resp = await client.post(
         "/api/v1/uploads/dataset",
         files={"file": ("ds.zip", _zip_bytes(entries), "application/zip")},
-        headers={"X-Dev-User": "alice"},
     )
     assert resp.status_code == 400
     err = resp.json()

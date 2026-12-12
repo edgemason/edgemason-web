@@ -15,7 +15,7 @@ async def test_work_download_auth(client: AsyncClient, app_instance) -> None:
     _, tok_b = await pair_device(client, "bob")
 
     async with app_instance.state.session_maker() as db:
-        user_a = (await db.execute(select(User).where(User.handle == "alice"))).scalar_one()
+        user_a = (await db.execute(select(User).where(User.clerk_user_id == "user_alice"))).scalar_one()
         job = Job(
             owner_id=user_a.id,
             device_id=dev_a,
