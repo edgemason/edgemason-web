@@ -1,6 +1,6 @@
 import secrets
 
-from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
@@ -13,24 +13,25 @@ async def upsert_user(
     email: str,
     email_verified: bool,
 ) -> User:
-    result = await db.execute(
-        select(User).where(User.clerk_user_id == clerk_user_id)
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        user = User(
+    stmt = (
+        pg_insert(User)
+        .values(
             clerk_user_id=clerk_user_id,
             email=email,
             email_verified=email_verified,
             account_salt=secrets.token_bytes(32),
         )
-        db.add(user)
-        await db.flush()
-    else:
-        if user.email != email:
-            user.email = email
-        if user.email_verified != email_verified:
-            user.email_verified = email_verified
+        .on_conflict_do_update(
+            index_elements=[User.clerk_user_id],
+            set_={
+                "email": email,
+                "email_verified": email_verified,
+            },
+        )
+        .returning(User)
+    )
+    result = await db.execute(stmt)
+    user = result.scalar_one()
     await db.commit()
     await db.refresh(user)
     return user

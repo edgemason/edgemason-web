@@ -36,7 +36,6 @@ class Settings:
     artifact_dir: Path
     clerk_secret_key: str = field(default="", repr=False)
     clerk_publishable_key: str = ""
-    clerk_jwks_url: str = ""
     clerk_frontend_api: str = ""
     clerk_authorized_parties: list[str] | None = None
 
@@ -69,7 +68,6 @@ def get_settings() -> Settings:
         artifact_dir=_resolve_artifact_dir(os.environ.get("ARTIFACT_DIR")),
         clerk_secret_key=os.environ.get("CLERK_SECRET_KEY", "").strip(),
         clerk_publishable_key=os.environ.get("CLERK_PUBLISHABLE_KEY", "").strip(),
-        clerk_jwks_url=os.environ.get("CLERK_JWKS_URL", "").strip(),
         clerk_frontend_api=os.environ.get("CLERK_FRONTEND_API", "").strip().rstrip("/"),
         clerk_authorized_parties=_parse_csv(os.environ.get("CLERK_AUTHORIZED_PARTIES")),
     )

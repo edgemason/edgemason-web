@@ -49,5 +49,5 @@ def downgrade() -> None:
     op.drop_column("users", "email")
     op.drop_constraint("uq_users_clerk_user_id", "users", type_="unique")
     op.drop_column("users", "clerk_user_id")
-    op.add_column("users", sa.Column("handle", sa.Text(), nullable=False))
+    op.add_column("users", sa.Column("handle", sa.Text(), nullable=True))
     op.create_unique_constraint("users_handle_key", "users", ["handle"])

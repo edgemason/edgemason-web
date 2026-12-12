@@ -1,9 +1,11 @@
+import asyncio
 from types import SimpleNamespace
 
 from httpx import AsyncClient
 import pytest
 from sqlalchemy import func, select
 
+from app.auth.upsert import upsert_user
 from app.models import User
 from tests.conftest import set_auth_user
 
@@ -72,3 +74,29 @@ async def test_lazy_upsert_creates_once_and_updates_email(
         assert u2.id == first_id
         assert u2.account_salt == first_salt
         assert u2.email == "renamed@example.com"
+
+
+@pytest.mark.asyncio
+async def test_upsert_race(app_instance) -> None:
+    async def _run_once() -> tuple[int, bytes]:
+        async with app_instance.state.session_maker() as db:
+            user = await upsert_user(
+                db,
+                clerk_user_id="user_upsert_race",
+                email="race@example.com",
+                email_verified=True,
+            )
+            return user.id, user.account_salt
+
+    (id1, salt1), (id2, salt2) = await asyncio.gather(_run_once(), _run_once())
+    assert id1 == id2
+    assert salt1 == salt2
+    assert len(salt1) == 32
+
+    async with app_instance.state.session_maker() as db:
+        count = (
+            await db.execute(
+                select(func.count()).select_from(User).where(User.clerk_user_id == "user_upsert_race")
+            )
+        ).scalar_one()
+        assert count == 1

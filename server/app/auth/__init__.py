@@ -3,6 +3,7 @@ from typing import Annotated
 from clerk_backend_api import Clerk
 from clerk_backend_api.security.types import AuthenticateRequestOptions
 from fastapi import Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.upsert import upsert_user
@@ -28,8 +29,8 @@ def _reject(request: Request) -> None:
     )
 
 
-def _resolve_email_from_clerk_user(clerk: Clerk, user_id: str) -> tuple[str, bool]:
-    clerk_user = clerk.users.get(user_id=user_id)
+async def _resolve_email_from_clerk_user(clerk: Clerk, user_id: str) -> tuple[str, bool]:
+    clerk_user = await clerk.users.get_async(user_id=user_id)
     primary_id = getattr(clerk_user, "primary_email_address_id", None)
     emails = getattr(clerk_user, "email_addresses", None) or []
     chosen = None
@@ -54,7 +55,8 @@ async def current_user(
     settings = getattr(request.app.state, "settings", None) or get_settings()
     clerk = _get_clerk_client(settings)
 
-    request_state = clerk.authenticate_request(
+    request_state = await run_in_threadpool(
+        clerk.authenticate_request,
         request,
         AuthenticateRequestOptions(
             authorized_parties=settings.clerk_authorized_parties,
@@ -72,7 +74,7 @@ async def current_user(
         email = claims["email"]
         email_verified = bool(claims["email_verified"])
     else:
-        email, email_verified = _resolve_email_from_clerk_user(clerk, clerk_user_id)
+        email, email_verified = await _resolve_email_from_clerk_user(clerk, clerk_user_id)
 
     if not email_verified:
         raise HTTPException(
