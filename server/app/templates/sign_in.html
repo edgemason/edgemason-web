@@ -5,7 +5,10 @@
   <script>
     window.addEventListener("load", async () => {
       const Clerk = window.Clerk;
-      await Clerk.load({ signInUrl: "/sign-in" });
+      await Clerk.load({
+        ui: { ClerkUI: window.__internal_ClerkUICtor },
+        signInUrl: "/sign-in",
+      });
       Clerk.mountSignIn(document.getElementById("sign-in"), {
         afterSignInUrl: "/",
         afterSignUpUrl: "/",
