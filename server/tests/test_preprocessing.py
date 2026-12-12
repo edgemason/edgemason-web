@@ -159,16 +159,6 @@ async def test_jobs_api_preprocess_mode_validation_and_ui(client: AsyncClient) -
         )
         assert resp.status_code == 201
         jid = resp.json()["job_id"]
-        detail_html = await client.get(f"/jobs/{jid}")
-        assert detail_html.status_code == 200
-        assert f"Preprocessing: {mode}" in detail_html.text
-
-    # 4. /jobs/new renders select + §2.3 help text + §3.4 disclosure text
-    new_html = await client.get("/jobs/new")
-    assert new_html.status_code == 200
-    assert 'name="preprocess_mode"' in new_html.text
-    assert 'value="zero_to_one"' in new_html.text
-    assert 'value="imagenet_meanstd"' in new_html.text
-    assert 'value="symmetric"' in new_html.text
-    assert "Check your model's source page" in new_html.text
-    assert "Class folder names must sort (numerically if all-numeric, else alphabetically)" in new_html.text
+        detail_json = await client.get(f"/api/v1/jobs/{jid}")
+        assert detail_json.status_code == 200
+        assert detail_json.json()["preprocess_mode"] == mode

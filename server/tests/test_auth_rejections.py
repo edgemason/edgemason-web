@@ -21,7 +21,7 @@ async def test_missing_cookie_html_redirects_to_sign_in(
     app_instance,
 ) -> None:
     set_auth_user(app_instance, None)
-    resp = await client.get("/", headers={"Accept": "text/html"}, follow_redirects=False)
+    resp = await client.get("/api/v1/devices", headers={"Accept": "text/html"}, follow_redirects=False)
     assert resp.status_code == 307
     assert resp.headers["location"] == "/sign-in"
 

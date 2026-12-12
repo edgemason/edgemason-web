@@ -4,7 +4,6 @@ from app.auth import current_user
 from app.main import create_app
 
 ALLOWLIST_PATHS = {
-    "/sign-in",
     "/healthz",
     # Pi device-code / device-token endpoints
     "/api/v1/device/code",
