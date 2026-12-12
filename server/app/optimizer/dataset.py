@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass
 import io
 from pathlib import Path, PurePosixPath
@@ -7,6 +8,10 @@ import numpy as np
 import onnx
 from onnxruntime.quantization import CalibrationDataReader
 from PIL import Image
+
+VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric")
+_IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+_IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
 
 class DatasetCalibrationError(Exception):
@@ -74,7 +79,33 @@ def inspect_model_input(model_path: Path) -> tuple[str, tuple[int, int], int, bo
     return inp.name, (height, width), channels, is_nhwc
 
 
-def _decode_image(raw_bytes: bytes, size: tuple[int, int], channels: int, is_nhwc: bool) -> np.ndarray:
+def sort_class_names(names: Iterable[str]) -> list[str]:
+    """Sort class names numerically when all are non-negative integers, else lexicographically."""
+    unique = set(names)
+    if unique and all(name.isascii() and name.isdigit() for name in unique):
+        return sorted(unique, key=int)
+    return sorted(unique)
+
+
+def _apply_preprocess(arr: np.ndarray, channels: int, preprocess_mode: str) -> np.ndarray:
+    if preprocess_mode == "zero_to_one":
+        return arr
+    if preprocess_mode == "symmetric":
+        return arr * np.float32(2.0) - np.float32(1.0)
+    if preprocess_mode == "imagenet_meanstd":
+        if channels == 3:
+            return (arr - _IMAGENET_MEAN) / _IMAGENET_STD
+        return (arr - _IMAGENET_MEAN.mean()) / _IMAGENET_STD.mean()
+    raise ValueError(f"Unsupported preprocess_mode: {preprocess_mode}")
+
+
+def _decode_image(
+    raw_bytes: bytes,
+    size: tuple[int, int],
+    channels: int,
+    is_nhwc: bool,
+    preprocess_mode: str = "zero_to_one",
+) -> np.ndarray:
     with Image.open(io.BytesIO(raw_bytes)) as img:
         img.load()
         mode = "L" if channels == 1 else "RGB"
@@ -83,12 +114,19 @@ def _decode_image(raw_bytes: bytes, size: tuple[int, int], channels: int, is_nhw
         arr = np.asarray(resized, dtype=np.float32) / 255.0
     if channels == 1 and arr.ndim == 2:
         arr = arr[:, :, np.newaxis]
+    arr = _apply_preprocess(arr, channels, preprocess_mode)
     if not is_nhwc:
         arr = np.transpose(arr, (2, 0, 1))
     return np.expand_dims(arr, axis=0).astype(np.float32)
 
 
-def load_and_validate_dataset(dataset_zip: Path, model_path: Path) -> PreparedDataset:
+def load_and_validate_dataset(
+    dataset_zip: Path,
+    model_path: Path,
+    preprocess_mode: str = "zero_to_one",
+) -> PreparedDataset:
+    if preprocess_mode not in VALID_PREPROCESS_MODES:
+        raise ValueError(f"Unsupported preprocess_mode: {preprocess_mode}")
     input_name, hw, channels, is_nhwc = inspect_model_input(model_path)
 
     cal_entries: list[tuple[str, str, zipfile.ZipInfo]] = []
@@ -109,14 +147,16 @@ def load_and_validate_dataset(dataset_zip: Path, model_path: Path) -> PreparedDa
             elif split == "eval":
                 eval_entries.append((info.filename, cls_name, info))
 
-        classes = sorted({cls for _, cls, _ in cal_entries} | {cls for _, cls, _ in eval_entries})
+        classes = sort_class_names(
+            {cls for _, cls, _ in cal_entries} | {cls for _, cls, _ in eval_entries}
+        )
         class_to_idx = {cls: i for i, cls in enumerate(classes)}
 
         cal_tensors: list[np.ndarray] = []
         for rel_path, _, info in sorted(cal_entries, key=lambda x: x[0]):
             try:
                 raw = zf.read(info)
-                tensor = _decode_image(raw, hw, channels, is_nhwc)
+                tensor = _decode_image(raw, hw, channels, is_nhwc, preprocess_mode)
                 cal_tensors.append(tensor)
             except Exception as exc:
                 raise DatasetCalibrationError(rel_path, str(exc)) from exc
@@ -126,7 +166,7 @@ def load_and_validate_dataset(dataset_zip: Path, model_path: Path) -> PreparedDa
         for rel_path, cls_name, info in sorted(eval_entries, key=lambda x: x[0]):
             try:
                 raw = zf.read(info)
-                tensor = _decode_image(raw, hw, channels, is_nhwc)
+                tensor = _decode_image(raw, hw, channels, is_nhwc, preprocess_mode)
                 eval_samples.append((tensor, class_to_idx[cls_name]))
             except Exception as exc:
                 eval_warnings.append(f"Skipped corrupt eval image '{rel_path}': {exc}")

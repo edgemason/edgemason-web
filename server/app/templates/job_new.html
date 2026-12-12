@@ -21,6 +21,20 @@
     <label>
       Dataset ZIP (.zip with calibration/ and eval/)<br>
       <input type="file" name="dataset" accept=".zip" required>
+      <small class="muted" style="display:block; margin-top:0.25rem;">
+        Class folder names must sort (numerically if all-numeric, else alphabetically) into the same order your model was trained with. This matches the default behavior of common training tools (e.g. PyTorch ImageFolder, Keras image_dataset_from_directory) — if your model used a custom class-index order, label accuracy will be wrong and this cannot be detected automatically.
+      </small>
+    </label>
+    <label>
+      Preprocessing (how was your model trained?)<br>
+      <select name="preprocess_mode" style="width:100%; padding:0.4rem;">
+        <option value="zero_to_one" selected>Plain [0, 1] — custom-trained models, no ImageNet pretraining (default)</option>
+        <option value="imagenet_meanstd">ImageNet mean/std — most ResNet, MobileNet, EfficientNet, VGG checkpoints</option>
+        <option value="symmetric">Symmetric [-1, 1] — Inception v3, Xception, some Keras-native exports</option>
+      </select>
+      <small class="muted" style="display:block; margin-top:0.25rem;">
+        Check your model's source page (model card, README, or training repo) to find out which one it needs — this can't be detected automatically from the file.
+      </small>
     </label>
     <label>
       Max Latency (ms)<br>
@@ -70,6 +84,7 @@
             limit_latency_ms: Number(form.limit_latency_ms.value),
             limit_memory_mb: Number(form.limit_memory_mb.value),
             limit_accuracy_drop: Number(form.limit_accuracy_drop.value),
+            preprocess_mode: form.preprocess_mode.value,
           }),
         });
         const jData = await jRes.json();

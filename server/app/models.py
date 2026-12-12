@@ -131,6 +131,10 @@ class Job(Base):
             "status IN ('pending','running','succeeded','no_fit','failed','cancelled')",
             name="ck_jobs_status",
         ),
+        CheckConstraint(
+            "preprocess_mode IN ('zero_to_one', 'imagenet_meanstd', 'symmetric')",
+            name="ck_jobs_preprocess_mode",
+        ),
         Index("ix_jobs_owner_id_created_at", "owner_id", text("created_at DESC")),
     )
 
@@ -142,6 +146,7 @@ class Job(Base):
     limit_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_accuracy_drop: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
+    preprocess_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="zero_to_one")
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     progress_current: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")

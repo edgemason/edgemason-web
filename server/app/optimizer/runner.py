@@ -108,6 +108,7 @@ async def run_job(
             dataset_path_to_clean = job.dataset_path
             model_path = Path(job.model_path)
             dataset_path = Path(job.dataset_path) if job.dataset_path else None
+            preprocess_mode = job.preprocess_mode
 
             job.status = "running"
             job.progress_current = 0
@@ -130,7 +131,9 @@ async def run_job(
 
         # 1. Layer 3 dataset validation
         try:
-            prepared = await asyncio.to_thread(load_and_validate_dataset, dataset_path, model_path)
+            prepared = await asyncio.to_thread(
+                load_and_validate_dataset, dataset_path, model_path, preprocess_mode
+            )
         except (DatasetCalibrationError, DatasetEvalError) as exc:
             async with session_maker() as db:
                 job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()

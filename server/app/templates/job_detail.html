@@ -7,7 +7,7 @@
 </div>
 
 <p class="muted">
-  Device #{{ job.device_id }} · Limits: latency &le; {{ job.limit_latency_ms }} ms,
+  Device #{{ job.device_id }} · Preprocessing: {{ job.preprocess_mode }} · Limits: latency &le; {{ job.limit_latency_ms }} ms,
   memory &le; {{ job.limit_memory_mb }} MB,
   accuracy drop &le; {{ "%.2f%%" | format(job.limit_accuracy_drop * 100) }}
 </p>
