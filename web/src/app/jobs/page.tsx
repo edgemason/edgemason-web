@@ -6,13 +6,16 @@ import { Blankslate } from "@/components/blankslate";
 import { JobRow } from "@/components/job-row";
 import { listDevices, listJobs } from "@/lib/api";
 import type { JobSummary } from "@/lib/types";
+import { useAuthReady } from "@/lib/use-auth-ready";
 
 export default function JobsPage() {
   const [jobs, setJobs] = useState<JobSummary[] | null>(null);
   const [deviceNames, setDeviceNames] = useState<Record<number, string>>({});
   const [error, setError] = useState<string | null>(null);
+  const authReady = useAuthReady();
 
   useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -47,7 +50,7 @@ export default function JobsPage() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [authReady]);
 
   return (
     <section>

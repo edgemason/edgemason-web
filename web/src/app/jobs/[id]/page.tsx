@@ -7,6 +7,7 @@ import { PipelineRegister } from "@/components/pipeline-register";
 import { ResultsTable } from "@/components/results-table";
 import { getJobDetail } from "@/lib/api";
 import type { JobDetail } from "@/lib/types";
+import { useAuthReady } from "@/lib/use-auth-ready";
 
 export default function JobDetailPage() {
   const params = useParams<{ id: string }>();
@@ -14,12 +15,14 @@ export default function JobDetailPage() {
 
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const authReady = useAuthReady();
 
   useEffect(() => {
     if (!Number.isFinite(jobId)) {
       setError("Invalid job id");
       return;
     }
+    if (!authReady) return;
 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,7 +49,7 @@ export default function JobDetailPage() {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [jobId]);
+  }, [jobId, authReady]);
 
   if (error) {
     return (

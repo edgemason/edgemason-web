@@ -6,13 +6,16 @@ import { Blankslate } from "@/components/blankslate";
 import { DeviceRow } from "@/components/device-row";
 import { getDeviceReport, listDevices } from "@/lib/api";
 import type { DeviceReport, DeviceSummary } from "@/lib/types";
+import { useAuthReady } from "@/lib/use-auth-ready";
 
 export default function DevicesPage() {
   const [devices, setDevices] = useState<DeviceSummary[] | null>(null);
   const [reports, setReports] = useState<Record<number, DeviceReport>>({});
   const [error, setError] = useState<string | null>(null);
+  const authReady = useAuthReady();
 
   useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
     async function load() {
       try {
@@ -46,7 +49,7 @@ export default function DevicesPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [authReady]);
 
   return (
     <section>

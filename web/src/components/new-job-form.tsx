@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { Blankslate } from "@/components/blankslate";
 import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
+import { useAuthReady } from "@/lib/use-auth-ready";
 
 type FieldErrors = Partial<
   Record<"device" | "model" | "dataset" | "preprocess_mode" | "limits" | "form", string>
@@ -25,8 +26,10 @@ export function NewJobForm() {
   const [submitting, setSubmitting] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const authReady = useAuthReady();
 
   useEffect(() => {
+    if (!authReady) return;
     let cancelled = false;
     async function load() {
       try {
@@ -51,7 +54,7 @@ export function NewJobForm() {
     return () => {
       cancelled = true;
     };
-  }, [preselectedDevice]);
+  }, [preselectedDevice, authReady]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
