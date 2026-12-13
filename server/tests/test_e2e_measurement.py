@@ -82,8 +82,6 @@ async def test_e2e_measurement_loop_and_winner_ui(client: AsyncClient, app_insta
     assert detail["status"] == "succeeded"
     assert detail["winner_candidate_id"] is not None
     assert detail["winner_recipe"] == "fp32"
-
-    html = (await client.get(f"/jobs/{job_id}")).text
-    assert "Recommended" in html
-    assert "12.5 ms" in html
-    assert "140.0 MB" in html
+    winner = next(c for c in detail["candidates"] if c["id"] == detail["winner_candidate_id"])
+    assert winner["latency_p50_ms"] == 12.5
+    assert winner["memory_peak_mb"] == 140.0

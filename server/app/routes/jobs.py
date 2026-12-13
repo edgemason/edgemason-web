@@ -11,6 +11,7 @@ from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError
 from app.models import Artifact, Device, Job, JobCandidate
+from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.storage import move_to_job_dir
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
@@ -25,6 +26,7 @@ class CreateJobRequest(BaseModel):
     limit_latency_ms: int
     limit_memory_mb: int
     limit_accuracy_drop: float
+    preprocess_mode: str = "imagenet_meanstd"
 
 
 @router.post("", status_code=201)
@@ -34,6 +36,13 @@ async def create_job(
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+
+    if body.preprocess_mode not in VALID_PREPROCESS_MODES:
+        raise ProblemError(
+            400,
+            "invalid_preprocess_mode",
+            f"preprocess_mode must be one of: {', '.join(VALID_PREPROCESS_MODES)}",
+        )
 
     device = (
         await db.execute(
@@ -75,6 +84,7 @@ async def create_job(
         limit_latency_ms=body.limit_latency_ms,
         limit_memory_mb=body.limit_memory_mb,
         limit_accuracy_drop=body.limit_accuracy_drop,
+        preprocess_mode=body.preprocess_mode,
         status="pending",
     )
     db.add(job)
@@ -155,6 +165,7 @@ async def get_job_detail(
         "id": job.id,
         "device_id": job.device_id,
         "status": job.status,
+        "preprocess_mode": job.preprocess_mode,
         "progress_current": job.progress_current,
         "progress_total": job.progress_total,
         "progress_label": job.progress_label,
@@ -169,6 +180,7 @@ async def get_job_detail(
                 "recipe": c.recipe,
                 "status": c.status,
                 "accuracy": c.accuracy,
+                "accuracy_top5": c.accuracy_top5,
                 "accuracy_drop": c.accuracy_drop,
                 "latency_p50_ms": c.latency_p50_ms,
                 "memory_peak_mb": c.memory_peak_mb,

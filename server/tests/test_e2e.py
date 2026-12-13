@@ -30,17 +30,16 @@ async def test_e2e_pair_report_and_dashboard(
     assert devices[0]["name"] == expected_name
     assert devices[0]["status"] == fixture_report["verdict"]["status"]
 
-    # Check GET / HTML contains device name and any WARN/BLOCK codes from the fixture
-    html_resp = await client.get("/")
-    assert html_resp.status_code == 200
-    html = html_resp.text
-    assert expected_name in html
-    for finding in fixture_report["verdict"]["findings"]:
-        assert finding["code"] in html
+    # Backend is JSON-only: GET / returns 404, GET /healthz returns ok, GET /api/v1/devices/{id} returns device detail
+    root_resp = await client.get("/")
+    assert root_resp.status_code == 404
 
-    # Check HTMX detail fragment
-    frag_resp = await client.get(
-        f"/devices/{device_id}",
-    )
-    assert frag_resp.status_code == 200
-    assert fixture_report["device"]["model"] in frag_resp.text
+    health_resp = await client.get("/healthz")
+    assert health_resp.status_code == 200
+    assert health_resp.json() == {"status": "ok"}
+
+    detail_resp = await client.get(f"/api/v1/devices/{device_id}")
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert detail["device"]["hostname"] == expected_name
+    assert detail["device"]["model"] == fixture_report["device"]["model"]

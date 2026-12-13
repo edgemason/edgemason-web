@@ -22,6 +22,3 @@ async def test_signed_in_as_user_a_cannot_access_user_b_device(
     set_auth_user(app_instance, "user_a")
     api_resp = await client.get(f"/api/v1/devices/{b_device_id}")
     assert api_resp.status_code == 404
-
-    html_resp = await client.get(f"/devices/{b_device_id}")
-    assert html_resp.status_code == 404

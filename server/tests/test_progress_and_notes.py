@@ -95,11 +95,8 @@ async def test_note_hidden_once_no_candidate_is_waiting(client: AsyncClient, app
     api = await client.get(f"/api/v1/jobs/{job_id}")
     assert api.status_code == 200
     assert api.json()["note"] is None
-
-    page = await client.get(f"/jobs/{job_id}")
-    assert page.status_code == 200
-    assert AWAITING_DEVICE_NOTE not in page.text
-    assert f"Step 8 of 8" in page.text
+    assert api.json()["progress_current"] == 8
+    assert api.json()["progress_total"] == 8
 
 
 @pytest.mark.asyncio
@@ -111,6 +108,3 @@ async def test_note_shown_while_a_candidate_is_waiting(client: AsyncClient, app_
 
     api = await client.get(f"/api/v1/jobs/{job_id}")
     assert api.json()["note"] == AWAITING_DEVICE_NOTE
-
-    page = await client.get(f"/jobs/{job_id}")
-    assert AWAITING_DEVICE_NOTE in page.text

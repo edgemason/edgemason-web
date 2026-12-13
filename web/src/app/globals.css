@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@config "../../tailwind.config.ts";
+
+@theme {
+  --color-*: initial;
+  --color-paper: #F3F0E8;
+  --color-ink: #15181D;
+  --color-rule: #D5CFBE;
+  --color-measure: #767168;
+  --color-mark: #D43F2E;
+
+  --font-sans: var(--font-plex-mono), monospace;
+  --font-mono: var(--font-plex-mono), monospace;
+}
+
+html,
+body {
+  background-color: #F3F0E8;
+  color: #15181D;
+  font-family: var(--font-plex-mono), monospace;
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid #D43F2E;
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.limits-row-rule td {
+  border-top: 4px double #D5CFBE;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

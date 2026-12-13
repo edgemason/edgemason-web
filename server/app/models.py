@@ -131,6 +131,10 @@ class Job(Base):
             "status IN ('pending','running','succeeded','no_fit','failed','cancelled')",
             name="ck_jobs_status",
         ),
+        CheckConstraint(
+            "preprocess_mode IN ('zero_to_one', 'imagenet_meanstd', 'symmetric', 'caffe', 'raw_0_255')",
+            name="ck_jobs_preprocess_mode",
+        ),
         Index("ix_jobs_owner_id_created_at", "owner_id", text("created_at DESC")),
     )
 
@@ -142,6 +146,7 @@ class Job(Base):
     limit_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_accuracy_drop: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
+    preprocess_mode: Mapped[str] = mapped_column(Text, nullable=False, server_default="imagenet_meanstd")
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="pending")
     progress_current: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
@@ -184,6 +189,7 @@ class JobCandidate(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)
     artifact_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     accuracy: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
+    accuracy_top5: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     accuracy_drop: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     latency_p50_ms: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)
     memory_peak_mb: Mapped[float | None] = mapped_column(Float(precision=53), nullable=True)

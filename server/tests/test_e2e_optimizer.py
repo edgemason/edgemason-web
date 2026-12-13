@@ -61,12 +61,7 @@ async def test_e2e_optimizer_happy_path(client: AsyncClient, app_instance) -> No
         loaded = onnx.load_from_string(dl.content)
         assert len(loaded.graph.node) > 0
 
-    # Check UI pages render cleanly
-    list_html = await client.get("/jobs")
-    assert list_html.status_code == 200
-    assert f"#{job_id}" in list_html.text
-
-    detail_html = await client.get(f"/jobs/{job_id}")
-    assert detail_html.status_code == 200
-    assert "fp32" in detail_html.text
-    assert "int8_full" in detail_html.text
+    # Check JSON list endpoint includes the job
+    list_resp = await client.get("/api/v1/jobs")
+    assert list_resp.status_code == 200
+    assert any(j["id"] == job_id for j in list_resp.json()["jobs"])
