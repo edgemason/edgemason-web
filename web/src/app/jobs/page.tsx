@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Blankslate } from "@/components/blankslate";
 import { JobRow } from "@/components/job-row";
 import { listDevices, listJobs } from "@/lib/api";
 import type { JobSummary } from "@/lib/types";
@@ -50,16 +51,16 @@ export default function JobsPage() {
 
   return (
     <section>
-      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-rule pb-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[32px] font-bold leading-[1.1] text-ink">Measurements</h1>
+          <h1 className="page-title">Measurements</h1>
           <p className="mt-2 text-[13px] leading-[1.4] text-measure">
             {jobs === null ? "Loading measurements…" : `${jobs.length} recorded`}
           </p>
         </div>
         <Link
           href="/jobs/new"
-          className="text-[14px] font-medium text-mark underline decoration-mark underline-offset-4"
+          className="btn"
         >
           + New measurement
         </Link>
@@ -68,13 +69,16 @@ export default function JobsPage() {
       {error && <p className="mt-4 text-[14px] text-mark">{error}</p>}
 
       {jobs !== null && jobs.length === 0 && (
-        <p className="py-6 text-[16px] text-ink">No measurements recorded yet.</p>
+        <Blankslate icon="chart" title="Run your first optimization">
+          No measurements recorded yet.
+        </Blankslate>
       )}
 
-      {jobs !== null &&
-        jobs.map((job) => (
+      <div className="flex flex-col gap-3">
+        {jobs?.map((job) => (
           <JobRow key={job.id} job={job} deviceName={deviceNames[job.device_id]} />
         ))}
+      </div>
     </section>
   );
 }

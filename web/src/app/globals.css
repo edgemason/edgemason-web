@@ -3,31 +3,156 @@
 
 @theme {
   --color-*: initial;
-  --color-paper: #F3F0E8;
-  --color-ink: #15181D;
-  --color-rule: #D5CFBE;
-  --color-measure: #767168;
-  --color-mark: #D43F2E;
+  --color-paper: #ffffff;
+  --color-ink: #1f1f1f;
+  --color-rule: #e1e3e1;
+  --color-measure: #444746;
+  --color-mark: #b3261e;
+  --color-accent: #0b57d0;
+  --color-surface: #f8fafd;
+  --color-tint: #f0f4f9;
 
-  --font-sans: var(--font-plex-mono), monospace;
-  --font-mono: var(--font-plex-mono), monospace;
+  --font-sans: var(--font-roboto), system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 html,
 body {
-  background-color: #F3F0E8;
-  color: #15181D;
-  font-family: var(--font-plex-mono), monospace;
+  background-color: #ffffff;
+  color: #1f1f1f;
+  font-family: var(--font-roboto), system-ui, sans-serif;
   font-size: 16px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
 a:focus-visible,
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #D43F2E;
+  outline: 2px solid #0b57d0;
   outline-offset: 2px;
+}
+
+@layer components {
+  .page-title {
+    font-size: 30px;
+    font-weight: 400;
+    line-height: 1.2;
+  }
+
+  .btn,
+  .btn-outline {
+    display: inline-block;
+    border-radius: 100px;
+    border: 1px solid transparent;
+    padding: 0.6rem 1.5rem;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.2;
+    cursor: pointer;
+  }
+  .btn {
+    background: #0b57d0;
+    color: #ffffff;
+  }
+  .btn:hover {
+    box-shadow: 0 1px 3px rgb(60 64 67 / 0.35);
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .btn-outline {
+    background: #ffffff;
+    border-color: #747775;
+    color: #0b57d0;
+  }
+
+  .box {
+    background: #f8fafd;
+    border: 1px solid #e1e3e1;
+    border-radius: 24px;
+    padding: 1.25rem 1.5rem;
+  }
+
+  .tile {
+    display: block;
+    background: #ffffff;
+    border: 1px solid #e1e3e1;
+    border-radius: 16px;
+    padding: 1rem 1.25rem;
+  }
+  a.tile:hover {
+    box-shadow:
+      0 1px 3px rgb(60 64 67 / 0.3),
+      0 4px 8px 3px rgb(60 64 67 / 0.12);
+  }
+
+  .blankslate {
+    background: #f0f4f9;
+    border-radius: 28px;
+    padding: 3rem 1.5rem;
+    text-align: center;
+  }
+
+  .chip {
+    display: inline-block;
+    border-radius: 8px;
+    padding: 0.15rem 0.7rem;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .chip-ok {
+    background: #c4eed0;
+    color: #072711;
+  }
+  .chip-warn {
+    background: #ffefc9;
+    color: #4f3500;
+  }
+  .chip-bad {
+    background: #f9dedc;
+    color: #410e0b;
+  }
+  .chip-idle {
+    background: #e9eef6;
+    color: #444746;
+  }
+  .chip-busy {
+    background: #d3e3fd;
+    color: #041e49;
+  }
+
+  .field {
+    width: 100%;
+    background: #ffffff;
+    border: 1px solid #747775;
+    border-radius: 8px;
+    padding: 0.6rem 0.9rem;
+    font-size: 15px;
+  }
+
+  .field-file {
+    display: block;
+    width: 100%;
+    background: #ffffff;
+    border: 1px dashed #747775;
+    border-radius: 12px;
+    padding: 0.7rem;
+    font-size: 14px;
+  }
+  .field-file::file-selector-button {
+    font: inherit;
+    font-weight: 500;
+    margin-right: 0.75rem;
+    padding: 0.35rem 1rem;
+    border: 1px solid #747775;
+    border-radius: 100px;
+    background: #ffffff;
+    color: #0b57d0;
+    cursor: pointer;
+  }
 }
 
 .tabular-nums {
@@ -35,7 +160,7 @@ select:focus-visible {
 }
 
 .limits-row-rule td {
-  border-top: 4px double #D5CFBE;
+  border-top: 4px double #e1e3e1;
 }
 
 @media (prefers-reduced-motion: reduce) {

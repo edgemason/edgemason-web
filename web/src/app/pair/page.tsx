@@ -3,11 +3,11 @@ import { PairCodeForm } from "@/components/pair-code";
 export default function PairPage() {
   return (
     <section>
-      <div className="border-b border-rule pb-4">
-        <h1 className="text-[32px] font-bold leading-[1.1] text-ink">Pair a device</h1>
-        <p className="mt-2 text-[14px] text-ink">
+      <div>
+        <h1 className="page-title">Pair a device</h1>
+        <p className="mt-2 text-[15px] text-measure">
           Run{" "}
-          <code className="border-b border-rule">
+          <code className="rounded-md bg-tint px-1.5 py-0.5 text-[13px] text-ink">
             edgemason-agent pair --server http://&lt;laptop-ip&gt;:8000
           </code>{" "}
           on your Pi, then enter the code it prints:

@@ -67,9 +67,9 @@ export default function JobDetailPage() {
 
   return (
     <section>
-      <div className="flex flex-wrap items-baseline justify-between gap-4 border-b border-rule pb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-[32px] font-bold leading-[1.1] text-ink">
+          <h1 className="page-title">
             Measurement #{job.id}
           </h1>
           <p className="mt-2 text-[13px] leading-[1.4] text-measure">
@@ -78,10 +78,7 @@ export default function JobDetailPage() {
             {(job.limits.accuracy_drop * 100).toFixed(2)}%
           </p>
         </div>
-        <Link
-          href="/jobs"
-          className="text-[14px] text-ink underline decoration-rule underline-offset-4 hover:text-mark"
-        >
+        <Link href="/jobs" className="btn-outline">
           Back to measurements
         </Link>
       </div>
@@ -92,17 +89,11 @@ export default function JobDetailPage() {
       {job.note && <p className="mt-4 text-[13px] text-measure">{job.note}</p>}
 
       <PipelineRegister job={job} />
-
-      <div className="border-t border-rule" />
-
       <ResultsTable job={job} />
 
       {winner?.download_url && (
-        <div className="border-t border-rule pt-6">
-          <a
-            href={winner.download_url}
-            className="inline-block border border-mark bg-mark px-5 py-2.5 text-[14px] font-medium text-paper"
-          >
+        <div className="mt-6">
+          <a href={winner.download_url} className="btn">
             Download winner (.onnx)
           </a>
         </div>

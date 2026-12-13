@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { Blankslate } from "@/components/blankslate";
 import { DeviceRow } from "@/components/device-row";
 import { getDeviceReport, listDevices } from "@/lib/api";
 import type { DeviceReport, DeviceSummary } from "@/lib/types";
@@ -49,33 +50,34 @@ export default function DevicesPage() {
 
   return (
     <section>
-      <div className="border-b border-rule pb-4">
-        <h1 className="text-[32px] font-bold leading-[1.1] text-ink">Devices</h1>
-        <p className="mt-2 text-[13px] leading-[1.4] text-measure">
-          {devices === null ? "Loading paired devices…" : `${devices.length} paired`}
-        </p>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="page-title">Devices</h1>
+          <p className="mt-1 text-[14px] text-measure">
+            {devices === null ? "Loading paired devices…" : `${devices.length} paired`}
+          </p>
+        </div>
+        <Link href="/jobs/new" className="btn">
+          Start a job
+        </Link>
       </div>
 
       {error && <p className="mt-4 text-[14px] text-mark">{error}</p>}
 
       {devices !== null && devices.length === 0 && (
-        <div className="py-6">
-          <p className="text-[16px] text-ink">
-            No devices paired yet.{" "}
-            <Link
-              href="/pair"
-              className="font-medium text-mark underline decoration-mark underline-offset-4"
-            >
-              Pair a device
-            </Link>
-          </p>
-        </div>
+        <Blankslate icon="chip" title="Connect your Raspberry Pi">
+          No devices paired yet.{" "}
+          <Link href="/pair" className="font-medium text-accent underline underline-offset-4">
+            Pair a device
+          </Link>
+        </Blankslate>
       )}
 
-      {devices !== null &&
-        devices.map((dev) => (
+      <div className="flex flex-col gap-3">
+        {devices?.map((dev) => (
           <DeviceRow key={dev.id} device={dev} report={reports[dev.id]} />
         ))}
+      </div>
     </section>
   );
 }
