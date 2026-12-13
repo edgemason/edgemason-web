@@ -5,6 +5,7 @@ const isAuthPage = createRouteMatcher(["/sign-in(.*)", "/sign-up(.*)"]);
 const isPublicRoute = createRouteMatcher([
   "/sign-in(.*)",
   "/sign-up(.*)",
+  "/welcome",
   "/api/v1/(.*)",
   "/healthz",
 ]);

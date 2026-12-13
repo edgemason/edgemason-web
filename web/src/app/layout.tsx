@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
-import { IBM_Plex_Mono } from "next/font/google";
+import { Roboto } from "next/font/google";
 
 import { Nav } from "@/components/nav";
 import "./globals.css";
 
-const plexMono = IBM_Plex_Mono({
+const roboto = Roboto({
   subsets: ["latin"],
   weight: ["400", "500", "700"],
   display: "swap",
-  variable: "--font-plex-mono",
+  variable: "--font-roboto",
 });
 
 export const metadata: Metadata = {
@@ -24,23 +24,24 @@ export default function RootLayout({
 }>) {
   return (
     <ClerkProvider
+      afterSignOutUrl="/welcome"
       appearance={{
         variables: {
-          fontFamily: "var(--font-plex-mono)",
-          colorBackground: "#F3F0E8",
-          colorForeground: "#15181D",
-          colorPrimary: "#D43F2E",
-          colorNeutral: "#15181D",
-          colorInput: "#F3F0E8",
-          colorInputForeground: "#15181D",
-          borderRadius: "0",
+          fontFamily: "var(--font-roboto)",
+          colorBackground: "#FFFFFF",
+          colorForeground: "#1F1F1F",
+          colorPrimary: "#0B57D0",
+          colorNeutral: "#1F1F1F",
+          colorInput: "#FFFFFF",
+          colorInputForeground: "#1F1F1F",
+          borderRadius: "0.75rem",
         },
       }}
     >
-      <html lang="en" className={plexMono.variable}>
+      <html lang="en" className={roboto.variable}>
         <body className="min-h-screen bg-paper text-ink antialiased">
           <Nav />
-          <main className="mx-auto max-w-[920px] px-4 py-8 sm:px-6">{children}</main>
+          <main className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6">{children}</main>
         </body>
       </html>
     </ClerkProvider>

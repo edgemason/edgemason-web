@@ -24,9 +24,9 @@ export function ResultsTable({ job }: { job: JobDetail }) {
   const { limits } = job;
 
   return (
-    <section className="py-6">
-      <h2 className="text-[20px] font-medium leading-[1.2] text-ink">Results</h2>
-      <div className="mt-4 overflow-x-auto">
+    <section className="box mt-4">
+      <h2 className="text-[18px] font-medium">Results</h2>
+      <div className="mt-3 overflow-x-auto rounded-2xl bg-paper px-4">
         <table className="w-full min-w-[720px] border-collapse text-left text-[15px]">
           <thead>
             <tr className="border-b border-rule text-[13px] font-normal text-measure">
@@ -53,7 +53,7 @@ export function ResultsTable({ job }: { job: JobDetail }) {
                 <tr key={cand.id} className="border-b border-rule">
                   <td className="py-3 pr-4 font-medium text-ink">
                     {cand.recipe}
-                    {isWinner && <span className="ml-2 text-mark">← winner</span>}
+                    {isWinner && <span className="chip chip-ok ml-2">winner</span>}
                   </td>
                   <td
                     className={`tabular-nums py-3 px-4 text-right font-medium ${

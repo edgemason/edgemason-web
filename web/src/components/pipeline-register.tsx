@@ -16,9 +16,9 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
     job.status === "cancelled";
 
   return (
-    <section className="py-6">
-      <h2 className="text-[20px] font-medium leading-[1.2] text-ink">Pipeline</h2>
-      <ol className="mt-4 divide-y divide-rule border-t border-b border-rule">
+    <section className="box mt-6">
+      <h2 className="text-[18px] font-medium">Pipeline</h2>
+      <ol className="mt-3 divide-y divide-rule">
         {steps.map((label, idx) => {
           const stepNum = idx + 1;
           const cand = idx >= BASE_STEPS.length ? job.candidates[idx - BASE_STEPS.length] : null;

@@ -36,14 +36,10 @@ export function DeviceRow({
     : "Awaiting first device report";
 
   return (
-    <div className="border-b border-rule py-5">
-      <div className="flex items-baseline justify-between gap-4">
-        <span className="text-[18px] font-medium text-ink">{device.name}</span>
-        <span
-          className={`text-[14px] font-medium ${
-            isAlert ? "text-mark" : isMuted ? "text-measure" : "text-ink"
-          }`}
-        >
+    <div className="tile">
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-[18px] font-medium">{device.name}</span>
+        <span className={`chip ${isAlert ? "chip-bad" : isMuted ? "chip-idle" : "chip-ok"}`}>
           {label}
         </span>
       </div>
@@ -51,7 +47,7 @@ export function DeviceRow({
       <div className="mt-2">
         <Link
           href={`/jobs/new?device=${device.id}`}
-          className="text-[14px] text-ink underline decoration-rule underline-offset-4 hover:text-mark"
+          className="text-[14px] font-medium text-accent hover:underline"
         >
           Measure a model →
         </Link>
