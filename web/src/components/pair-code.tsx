@@ -24,7 +24,7 @@ export function PairCodeForm() {
   }
 
   return (
-    <form onSubmit={handleSubmit} className="box mt-6 flex max-w-[480px] flex-col gap-4">
+    <form onSubmit={handleSubmit} className="box mt-4 flex flex-col gap-4 text-center">
       <div>
         <label htmlFor="user_code" className="block text-[14px] font-medium text-ink">
           Pairing code
@@ -37,7 +37,7 @@ export function PairCodeForm() {
           required
           value={userCode}
           onChange={(e) => setUserCode(e.target.value)}
-          className="field mt-2 !text-[26px] font-medium tracking-[0.1em] uppercase"
+          className="field mt-2 text-center !text-[26px] font-medium tracking-[0.1em] uppercase"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
           Enter the 8-character code printed by edgemason-agent pair. Codes expire after 10 minutes.

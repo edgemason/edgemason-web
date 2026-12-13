@@ -53,8 +53,8 @@ export default function JobsPage() {
   }, [authReady]);
 
   return (
-    <section>
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+    <section className="mx-auto max-w-[760px]">
+      <div className="mb-6 flex flex-col items-center gap-3 text-center">
         <div>
           <h1 className="page-title">Measurements</h1>
           <p className="mt-2 text-[13px] leading-[1.4] text-measure">

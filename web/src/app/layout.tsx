@@ -39,7 +39,8 @@ export default function RootLayout({
       }}
     >
       <html lang="en" className={roboto.variable}>
-        <body className="min-h-screen bg-paper text-ink antialiased">
+        {/* Extensions such as Grammarly add attributes to <body> before React loads. */}
+        <body suppressHydrationWarning className="min-h-screen bg-paper text-ink antialiased">
           <Nav />
           <main className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6">{children}</main>
         </body>

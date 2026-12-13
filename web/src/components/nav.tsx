@@ -48,7 +48,7 @@ export function Nav() {
             </div>
           </Show>
         </div>
-        <nav aria-label="Primary" className="flex flex-wrap gap-1 pb-2.5">
+        <nav aria-label="Primary" className="flex flex-wrap justify-center gap-1 pb-2.5">
           <NavLink href="/welcome" label="Home" active={pathname === "/welcome"} />
           <Show when="signed-in">
             <NavLink href="/" label="Devices" active={pathname === "/"} />

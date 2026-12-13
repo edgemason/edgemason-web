@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Blankslate } from "@/components/blankslate";
 import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
@@ -11,6 +11,102 @@ import { useAuthReady } from "@/lib/use-auth-ready";
 type FieldErrors = Partial<
   Record<"device" | "model" | "dataset" | "preprocess_mode" | "limits" | "form", string>
 >;
+
+const PREPROCESS: { value: PreprocessMode; name: string; usedBy: string }[] = [
+  { value: "imagenet_meanstd", name: "Standard (ImageNet)", usedBy: "PyTorch, torchvision, timm, Keras DenseNet" },
+  { value: "zero_to_one", name: "0 to 1", usedBy: "Your own model, not pretrained" },
+  { value: "symmetric", name: "-1 to 1", usedBy: "Keras MobileNet v1/v2, Inception, Xception, NASNet" },
+  { value: "caffe", name: "Caffe (BGR)", usedBy: "Keras ResNet v1, VGG16/19" },
+  { value: "raw_0_255", name: "0 to 255", usedBy: "Keras EfficientNet, MobileNet v3, ConvNeXt" },
+];
+
+const PRESETS = [
+  { name: "First run (easy limits)", latency: "1000", memory: "2000", drop: "10" },
+  { name: "Standard", latency: "20", memory: "500", drop: "1" },
+];
+
+const CHOICE =
+  "flex cursor-pointer items-start gap-3 rounded-2xl border border-rule bg-paper p-4 " +
+  "has-[:checked]:border-accent has-[:checked]:bg-[#e8f0fe] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent";
+
+function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: ReactNode }) {
+  return (
+    <section className="box" aria-labelledby={`step-${n}`}>
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[15px] font-medium ${
+            done ? "bg-[#146c2e] text-paper" : "bg-[#d3e3fd] text-[#041e49]"
+          }`}
+        >
+          {done ? "✓" : n}
+        </span>
+        <h2 id={`step-${n}`} className="text-[18px] font-medium">
+          {title}
+        </h2>
+      </div>
+      <div className="mt-4">{children}</div>
+    </section>
+  );
+}
+
+function More({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="mt-3 text-[14px] leading-[1.5] text-measure">
+      <summary className="cursor-pointer font-medium text-accent">{label}</summary>
+      <div className="mt-2 rounded-2xl bg-paper p-4">{children}</div>
+    </details>
+  );
+}
+
+function FileDrop({
+  id,
+  accept,
+  title,
+  help,
+  fileName,
+  onFile,
+}: {
+  id: string;
+  accept: string;
+  title: string;
+  help: string;
+  fileName: string;
+  onFile: (name: string) => void;
+}) {
+  return (
+    <label
+      htmlFor={id}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const input = document.getElementById(id) as HTMLInputElement;
+        const file = e.dataTransfer.files[0];
+        if (!file || !file.name.toLowerCase().endsWith(accept)) return;
+        input.files = e.dataTransfer.files;
+        onFile(file.name);
+      }}
+      className={`relative flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-4 text-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
+        fileName ? "border-[#146c2e] bg-[#eefaf1]" : "border-[#a8c7fa] bg-paper hover:bg-tint"
+      }`}
+    >
+      <span className="text-[16px] font-medium text-ink">{title}</span>
+      <span className="mt-1 text-[13px] leading-[1.4] text-measure">{help}</span>
+      <span className={`mt-3 max-w-full truncate text-[14px] font-medium ${fileName ? "text-ink" : "text-accent"}`}>
+        {fileName || "Choose or drop a file"}
+      </span>
+      <input
+        id={id}
+        name={id}
+        type="file"
+        accept={accept}
+        required
+        className="sr-only"
+        onChange={(e) => onFile(e.target.files?.[0]?.name ?? "")}
+      />
+    </label>
+  );
+}
 
 export function NewJobForm() {
   const router = useRouter();
@@ -26,6 +122,8 @@ export function NewJobForm() {
   const [submitting, setSubmitting] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
+  const [modelName, setModelName] = useState("");
+  const [datasetName, setDatasetName] = useState("");
   const authReady = useAuthReady();
 
   useEffect(() => {
@@ -151,248 +249,244 @@ export function NewJobForm() {
   }
 
   if (devices === null && !errors.form) {
-    return <p className="py-6 text-[14px] text-measure">Loading paired devices…</p>;
+    return <p className="py-6 text-center text-[14px] text-measure">Loading your devices…</p>;
+  }
+
+  if (devices === null) {
+    return <p className="box mt-6 text-center text-[14px] text-mark">{errors.form}</p>;
   }
 
   if (devices !== null && devices.length === 0) {
     return (
       <div className="mt-6">
-        <Blankslate icon="chip" title="A device is needed first">
-          No paired devices found.{" "}
+        <Blankslate icon="chip" title="Connect a Raspberry Pi first">
+          Your model is tested on your own Pi.{" "}
           <Link href="/pair" className="font-medium text-accent underline underline-offset-4">
             Pair a device
-          </Link>{" "}
-          first.
+          </Link>
         </Blankslate>
       </div>
     );
   }
 
+  const limitsDone = [limitLatencyMs, limitMemoryMb, limitAccuracyDropPct].every((v) => v !== "");
+
   return (
-    <form onSubmit={handleSubmit} className="box mt-6 flex max-w-[600px] flex-col gap-6">
-      <div>
-        <label htmlFor="device_id" className="block text-[14px] font-medium text-ink">
-          Device
-        </label>
-        <select
-          id="device_id"
-          name="device_id"
-          value={deviceId}
-          onChange={(e) => setDeviceId(e.target.value)}
-          className="field mt-1.5"
-        >
+    <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4">
+      <Step n={1} title="Choose your Raspberry Pi" done={Boolean(deviceId)}>
+        <div role="radiogroup" aria-labelledby="step-1" className="grid gap-3 sm:grid-cols-2">
           {devices?.map((dev) => (
-            <option key={dev.id} value={dev.id}>
-              {dev.name} (#{dev.id})
-            </option>
+            <label key={dev.id} className={CHOICE}>
+              <input
+                type="radio"
+                name="device_id"
+                value={dev.id}
+                checked={deviceId === String(dev.id)}
+                onChange={(e) => setDeviceId(e.target.value)}
+                className="mt-1 accent-[#0b57d0]"
+              />
+              <span className="min-w-0">
+                <span className="block truncate text-[15px] font-medium text-ink">{dev.name}</span>
+                <span className="block text-[13px] text-measure">Device #{dev.id}</span>
+              </span>
+            </label>
           ))}
-        </select>
-        {errors.device && <p className="mt-1.5 text-[13px] text-mark">{errors.device}</p>}
-      </div>
+        </div>
+        {errors.device && <p className="mt-2 text-[13px] text-mark">{errors.device}</p>}
+      </Step>
 
-      <div>
-        <label htmlFor="model" className="block text-[14px] font-medium text-ink">
-          Model (.onnx)
-        </label>
-        <input
-          id="model"
-          name="model"
-          type="file"
-          accept=".onnx"
-          required
-          className="field-file mt-1.5"
-        />
-        {errors.model && <p className="mt-1.5 text-[13px] text-mark">{errors.model}</p>}
-      </div>
+      <Step n={2} title="Add your files" done={Boolean(modelName && datasetName)}>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FileDrop
+            id="model"
+            accept=".onnx"
+            title="Your model"
+            help="An .onnx image classification model"
+            fileName={modelName}
+            onFile={setModelName}
+          />
+          <FileDrop
+            id="dataset"
+            accept=".zip"
+            title="Example images"
+            help="A .zip with calibration/ and eval/ folders"
+            fileName={datasetName}
+            onFile={setDatasetName}
+          />
+        </div>
+        {errors.model && <p className="mt-2 text-[13px] text-mark">{errors.model}</p>}
+        {errors.dataset && <p className="mt-2 text-[13px] text-mark">{errors.dataset}</p>}
+        <More label="How should the ZIP be arranged?">
+          <pre className="overflow-x-auto font-mono text-[13px] leading-[1.6] text-ink">{`images.zip
+├── calibration/     used to shrink the model (at least 100 images)
+│   ├── cat/
+│   └── dog/
+└── eval/            used to check accuracy
+    ├── cat/
+    └── dog/`}</pre>
+          <p className="mt-3">
+            One folder per class, with the same names in both. The names must sort (by number if all
+            are numbers, otherwise A to Z) into the order your model was trained with, as PyTorch
+            ImageFolder and Keras do. A custom class order gives wrong accuracy and cannot be
+            detected.
+          </p>
+          <p className="mt-2">
+            To notice an accuracy drop of about 1 point, use a few thousand eval images. With 3,000,
+            scores already vary by about ±0.9 points by chance.
+          </p>
+        </More>
+      </Step>
 
-      <div>
-        <label htmlFor="dataset" className="block text-[14px] font-medium text-ink">
-          Dataset (.zip, with calibration/ and eval/)
-        </label>
-        <input
-          id="dataset"
-          name="dataset"
-          type="file"
-          accept=".zip"
-          required
-          className="field-file mt-1.5"
-        />
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Class folder names must sort (numerically if all-numeric, else alphabetically) into the
-          same order your model was trained with. This matches the default behavior of common
-          training tools (e.g. PyTorch ImageFolder, Keras image_dataset_from_directory) — if your
-          model used a custom class-index order, label accuracy will be wrong and this cannot be
-          detected automatically.
+      <Step n={3} title="How were images prepared in training?" done={Boolean(preprocessMode)}>
+        <p className="mb-3 text-[14px] leading-[1.5] text-measure">
+          Not sure? Keep <span className="font-medium text-ink">Standard</span>. A wrong choice shows
+          no error, only lower accuracy.
         </p>
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Use at least a few thousand eval images if you want to detect accuracy drops of about 1
-          point — with 3,000 images, scores already vary by roughly ±0.9 points just by chance.
-        </p>
-        {errors.dataset && <p className="mt-1.5 text-[13px] text-mark">{errors.dataset}</p>}
-      </div>
+        <div role="radiogroup" aria-labelledby="step-3" className="grid gap-3 sm:grid-cols-2">
+          {PREPROCESS.map((mode) => (
+            <label key={mode.value} className={CHOICE}>
+              <input
+                type="radio"
+                name="preprocess_mode"
+                value={mode.value}
+                checked={preprocessMode === mode.value}
+                onChange={() => setPreprocessMode(mode.value)}
+                className="mt-1 accent-[#0b57d0]"
+              />
+              <span>
+                <span className="block text-[15px] font-medium text-ink">{mode.name}</span>
+                <span className="block text-[13px] leading-[1.4] text-measure">{mode.usedBy}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {errors.preprocess_mode && <p className="mt-2 text-[13px] text-mark">{errors.preprocess_mode}</p>}
+        <More label="Help me choose">
+          <p>Look for these clues in the model card, README or training code:</p>
+          <ul className="mt-2 ml-4 list-disc">
+            <li>
+              <code>Normalize(mean=[0.485,...], std=[0.229,...])</code> → Standard
+            </li>
+            <li>
+              <code>preprocess_input</code> with <code>mode=&apos;torch&apos;</code> → Standard;{" "}
+              <code>&apos;tf&apos;</code> → -1 to 1; <code>&apos;caffe&apos;</code> or BGR → Caffe
+            </li>
+            <li>Output scaled to -1 to 1 → -1 to 1</li>
+            <li>
+              A <code>Rescaling</code> or <code>Normalization</code> layer inside the model → 0 to 255
+            </li>
+            <li>Trained from scratch and none of the above → 0 to 1</li>
+          </ul>
+          <p className="mt-2">
+            Fine-tuned a pretrained model? Use the same choice as the original model, even if you
+            retrained every layer. Fully custom model? Use what your own training code did.
+          </p>
+        </More>
+      </Step>
 
-      <div>
-        <label htmlFor="preprocess_mode" className="block text-[14px] font-medium text-ink">
-          Preprocessing
-        </label>
-        <select
-          id="preprocess_mode"
-          name="preprocess_mode"
-          value={preprocessMode}
-          onChange={(e) => setPreprocessMode(e.target.value as PreprocessMode)}
-          className="field mt-1.5"
-        >
-          <option value="imagenet_meanstd">
-            ImageNet mean/std — PyTorch/torchvision/timm models, Keras DenseNet (default)
-          </option>
-          <option value="zero_to_one">
-            Plain [0,1] — custom-trained models, no ImageNet pretraining
-          </option>
-          <option value="symmetric">
-            Symmetric [-1,1] — Keras MobileNet v1/v2, Inception v3, Xception, NASNet
-          </option>
-          <option value="caffe">
-            Caffe (BGR, mean-subtracted) — Keras ResNet50/101/152 v1, VGG16/19
-          </option>
-          <option value="raw_0_255">
-            Raw [0,255] — Keras EfficientNet, EfficientNetV2, MobileNet v3, ConvNeXt
-          </option>
-        </select>
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-ink font-medium">
-          Picking the wrong one won&apos;t show an error — the job will just quietly report lower
-          accuracy than the model actually has. This can&apos;t be detected from the file; it has
-          to match how the model was actually trained.
-        </p>
-        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
-          <span className="font-medium text-ink">Fine-tuned / transfer-learning from a
-          pretrained model</span> (ResNet, VGG, MobileNet, EfficientNet, etc.): use the{" "}
-          <span className="italic">same</span> mode that base architecture always required.
-          Fine-tuning only continues training weights that already expect a specific input
-          format — it doesn&apos;t reset that expectation, even if you retrained every layer.
-        </p>
-        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
-          <span className="font-medium text-ink">Fully custom, trained from scratch</span> (no
-          pretrained weights at all): there&apos;s no public convention to look up — check your{" "}
-          <span className="italic">own</span> training code for whatever normalization you
-          applied to images before training (e.g. did you divide by 255? subtract a mean?). Use
-          that same one here.
-        </p>
-        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
-          By default this is set to the ImageNet mean/std procedure, since that&apos;s what most
-          current pretrained models expect — but if your model is fully custom and used a
-          different convention while training, change it before submitting.
-        </p>
-        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
-          How to find out: search for &quot;&lt;your model&gt; preprocessing&quot; or paste your
-          model&apos;s name/source into an LLM and ask which input format it expects. Look for
-          these clues in the model card, README, or training code:
-        </p>
-        <ul className="mt-1 ml-4 list-disc text-[13px] leading-[1.5] text-measure">
-          <li>
-            <code>Normalize(mean=[0.485,...], std=[0.229,...])</code> or similar → ImageNet
-            mean/std
-          </li>
-          <li>output scaled to <code>[-1, 1]</code> → Symmetric</li>
-          <li>
-            <code>preprocess_input</code> with <code>mode=&apos;caffe&apos;</code>, or mentions of
-            BGR / channel order → Caffe
-          </li>
-          <li>
-            <code>preprocess_input</code> with <code>mode=&apos;tf&apos;</code> → Symmetric;{" "}
-            <code>mode=&apos;torch&apos;</code> → ImageNet mean/std
-          </li>
-          <li>
-            a <code>Rescaling</code>/<code>Normalization</code> layer built into the model itself
-            → Raw [0,255] (don&apos;t normalize again — the model already does it)
-          </li>
-          <li>nothing above applies, fully custom-trained → Plain [0,1]</li>
-        </ul>
-        {errors.preprocess_mode && (
-          <p className="mt-1.5 text-[13px] text-mark">{errors.preprocess_mode}</p>
-        )}
-      </div>
+      <Step n={4} title="Set your limits" done={limitsDone}>
+        <div className="mb-4 flex flex-wrap gap-2">
+          {PRESETS.map((preset) => {
+            const active =
+              limitLatencyMs === preset.latency &&
+              limitMemoryMb === preset.memory &&
+              limitAccuracyDropPct === preset.drop;
+            return (
+              <button
+                key={preset.name}
+                type="button"
+                aria-pressed={active}
+                onClick={() => {
+                  setLimitLatencyMs(preset.latency);
+                  setLimitMemoryMb(preset.memory);
+                  setLimitAccuracyDropPct(preset.drop);
+                }}
+                className={`cursor-pointer rounded-full border px-4 py-1.5 text-[14px] font-medium ${
+                  active ? "border-accent bg-[#c2e7ff] text-[#001d35]" : "border-rule bg-paper text-accent"
+                }`}
+              >
+                {preset.name}
+              </button>
+            );
+          })}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-3">
+          {[
+            {
+              id: "limit_latency_ms",
+              title: "Speed",
+              unit: "ms per image, at most",
+              value: limitLatencyMs,
+              set: setLimitLatencyMs,
+              min: 1,
+              step: "any",
+            },
+            {
+              id: "limit_memory_mb",
+              title: "Memory",
+              unit: "MB, at most",
+              value: limitMemoryMb,
+              set: setLimitMemoryMb,
+              min: 1,
+              step: "any",
+            },
+            {
+              id: "limit_accuracy_drop_pct",
+              title: "Accuracy loss",
+              unit: "points, at most",
+              value: limitAccuracyDropPct,
+              set: setLimitAccuracyDropPct,
+              min: 0,
+              step: "0.1",
+            },
+          ].map((field) => (
+            <label key={field.id} htmlFor={field.id} className="rounded-2xl border border-rule bg-paper p-4">
+              <span className="block text-[15px] font-medium text-ink">{field.title}</span>
+              <input
+                id={field.id}
+                name={field.id}
+                type="number"
+                min={field.min}
+                step={field.step}
+                required
+                value={field.value}
+                onChange={(e) => field.set(e.target.value)}
+                className="field tabular-nums mt-2 !text-[22px] font-medium"
+              />
+              <span className="mt-1 block text-[13px] text-measure">{field.unit}</span>
+            </label>
+          ))}
+        </div>
+        {errors.limits && <p className="mt-2 text-[13px] text-mark">{errors.limits}</p>}
+        <More label="What do these mean?">
+          <ul className="ml-4 list-disc">
+            <li>
+              <span className="font-medium text-ink">Speed:</span> the middle time to run one image
+              on your Pi, over 100 runs. Image loading is not counted.
+            </li>
+            <li>
+              <span className="font-medium text-ink">Memory:</span> peak memory of the whole test
+              program (Python, ONNX Runtime and model). The runtime alone takes tens of MB.
+            </li>
+            <li>
+              <span className="font-medium text-ink">Accuracy loss:</span> percentage points below
+              the original. 1 point means 60% may drop to 59%.
+            </li>
+          </ul>
+          <p className="mt-2">
+            First time? Use easy limits, see what your original model scores, then tighten them.
+          </p>
+        </More>
+      </Step>
 
-      <p className="text-[13px] leading-[1.4] text-measure">
-        <span className="font-medium text-ink">Not sure what limits to set?</span> Start loose
-        (e.g. latency 1000 ms, memory 2000 MB, drop 10%), check the fp32 baseline numbers your
-        device reports, then tighten them in a second run.
-      </p>
-
-      <div>
-        <label htmlFor="limit_latency_ms" className="block text-[14px] font-medium text-ink">
-          Max latency (ms)
-        </label>
-        <input
-          id="limit_latency_ms"
-          name="limit_latency_ms"
-          type="number"
-          min={1}
-          required
-          value={limitLatencyMs}
-          onChange={(e) => setLimitLatencyMs(e.target.value)}
-          className="field tabular-nums mt-1.5"
-        />
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Typical (median) time to run one image through the model on your device, over 100 runs
-          after a warm-up. Image loading isn&apos;t counted. A hot or under-powered device will
-          report slower times.
-        </p>
-      </div>
-
-      <div>
-        <label htmlFor="limit_memory_mb" className="block text-[14px] font-medium text-ink">
-          Max memory (MB)
-        </label>
-        <input
-          id="limit_memory_mb"
-          name="limit_memory_mb"
-          type="number"
-          min={1}
-          required
-          value={limitMemoryMb}
-          onChange={(e) => setLimitMemoryMb(e.target.value)}
-          className="field tabular-nums mt-1.5"
-        />
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Peak memory of the whole test program on your device — Python, ONNX Runtime and the
-          model together — not just the model file size. The runtime alone takes tens of MB, so a
-          limit near your model&apos;s file size will reject every candidate.
-        </p>
-      </div>
-
-      <div>
-        <label htmlFor="limit_accuracy_drop_pct" className="block text-[14px] font-medium text-ink">
-          Max accuracy drop (%)
-        </label>
-        <input
-          id="limit_accuracy_drop_pct"
-          name="limit_accuracy_drop_pct"
-          type="number"
-          min={0}
-          step="0.1"
-          required
-          value={limitAccuracyDropPct}
-          onChange={(e) => setLimitAccuracyDropPct(e.target.value)}
-          className="field tabular-nums mt-1.5"
-        />
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          In percentage points vs the fp32 baseline: 1 means a model scoring 60.0% may drop to
-          59.0%, not to 60.0% × 0.99.
-        </p>
-        {errors.limits && <p className="mt-1.5 text-[13px] text-mark">{errors.limits}</p>}
-      </div>
-
-      {errors.form && <p className="text-[14px] text-mark">{errors.form}</p>}
-      {statusText && <p className="text-[13px] text-measure">{statusText}</p>}
-
-      <div>
-        <button
-          type="submit"
-          disabled={submitting}
-          className="btn"
-        >
-          {submitting ? "Measuring…" : "Measure"}
+      <div className="flex flex-col items-center gap-3 pt-2">
+        {errors.form && <p className="text-[14px] text-mark">{errors.form}</p>}
+        <button type="submit" disabled={submitting} className="btn !px-10 !py-3 !text-[16px]">
+          {submitting ? "Working…" : "Start testing"}
         </button>
+        <p className="text-[13px] text-measure" role="status">
+          {statusText ?? "Keep your Pi switched on and connected while it runs."}
+        </p>
       </div>
     </form>
   );
