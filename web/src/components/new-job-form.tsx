@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Blankslate } from "@/components/blankslate";
 import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
 
@@ -152,18 +153,20 @@ export function NewJobForm() {
 
   if (devices !== null && devices.length === 0) {
     return (
-      <p className="py-6 text-[16px] text-ink">
-        No paired devices found.{" "}
-        <Link href="/pair" className="text-mark underline decoration-mark underline-offset-4">
-          Pair a device
-        </Link>{" "}
-        first.
-      </p>
+      <div className="mt-6">
+        <Blankslate icon="chip" title="A device is needed first">
+          No paired devices found.{" "}
+          <Link href="/pair" className="font-medium text-accent underline underline-offset-4">
+            Pair a device
+          </Link>{" "}
+          first.
+        </Blankslate>
+      </div>
     );
   }
 
   return (
-    <form onSubmit={handleSubmit} className="mt-6 flex max-w-[540px] flex-col gap-6">
+    <form onSubmit={handleSubmit} className="box mt-6 flex max-w-[600px] flex-col gap-6">
       <div>
         <label htmlFor="device_id" className="block text-[14px] font-medium text-ink">
           Device
@@ -173,7 +176,7 @@ export function NewJobForm() {
           name="device_id"
           value={deviceId}
           onChange={(e) => setDeviceId(e.target.value)}
-          className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 text-[15px] text-ink"
+          className="field mt-1.5"
         >
           {devices?.map((dev) => (
             <option key={dev.id} value={dev.id}>
@@ -194,7 +197,7 @@ export function NewJobForm() {
           type="file"
           accept=".onnx"
           required
-          className="mt-1.5 block w-full border-b border-rule py-1.5 text-[14px] text-ink"
+          className="field-file mt-1.5"
         />
         {errors.model && <p className="mt-1.5 text-[13px] text-mark">{errors.model}</p>}
       </div>
@@ -209,7 +212,7 @@ export function NewJobForm() {
           type="file"
           accept=".zip"
           required
-          className="mt-1.5 block w-full border-b border-rule py-1.5 text-[14px] text-ink"
+          className="field-file mt-1.5"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
           Class folder names must sort (numerically if all-numeric, else alphabetically) into the
@@ -234,7 +237,7 @@ export function NewJobForm() {
           name="preprocess_mode"
           value={preprocessMode}
           onChange={(e) => setPreprocessMode(e.target.value as PreprocessMode)}
-          className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 text-[15px] text-ink"
+          className="field mt-1.5"
         >
           <option value="imagenet_meanstd">
             ImageNet mean/std — PyTorch/torchvision/timm models, Keras DenseNet (default)
@@ -324,7 +327,7 @@ export function NewJobForm() {
           required
           value={limitLatencyMs}
           onChange={(e) => setLimitLatencyMs(e.target.value)}
-          className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
+          className="field tabular-nums mt-1.5"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
           Typical (median) time to run one image through the model on your device, over 100 runs
@@ -345,7 +348,7 @@ export function NewJobForm() {
           required
           value={limitMemoryMb}
           onChange={(e) => setLimitMemoryMb(e.target.value)}
-          className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
+          className="field tabular-nums mt-1.5"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
           Peak memory of the whole test program on your device — Python, ONNX Runtime and the
@@ -367,7 +370,7 @@ export function NewJobForm() {
           required
           value={limitAccuracyDropPct}
           onChange={(e) => setLimitAccuracyDropPct(e.target.value)}
-          className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
+          className="field tabular-nums mt-1.5"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
           In percentage points vs the fp32 baseline: 1 means a model scoring 60.0% may drop to
@@ -383,7 +386,7 @@ export function NewJobForm() {
         <button
           type="submit"
           disabled={submitting}
-          className="border border-ink bg-ink px-5 py-2 text-[14px] font-medium text-paper disabled:opacity-50"
+          className="btn"
         >
           {submitting ? "Measuring…" : "Measure"}
         </button>

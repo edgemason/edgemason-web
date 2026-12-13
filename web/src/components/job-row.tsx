@@ -30,6 +30,14 @@ function statusDisplay(job: JobSummary): { label: string; isAlert: boolean; isMu
   return { label: `measuring ${current}/${total}`, isAlert: false, isMuted: false };
 }
 
+function chipTone(job: JobSummary): string {
+  if (job.status === "succeeded") return "chip-ok";
+  if (job.status === "no_fit") return "chip-warn";
+  if (job.status === "failed") return "chip-bad";
+  if (job.status === "cancelled") return "chip-idle";
+  return "chip-busy";
+}
+
 function summaryLine(job: JobSummary): string {
   if (job.status === "succeeded") {
     return "Optimization complete — open sheet for measured candidate table";
@@ -53,24 +61,15 @@ export function JobRow({
   job: JobSummary;
   deviceName?: string;
 }) {
-  const { label, isAlert, isMuted } = statusDisplay(job);
+  const { label } = statusDisplay(job);
 
   return (
-    <Link
-      href={`/jobs/${job.id}`}
-      className="block border-b border-rule py-5 hover:bg-paper"
-    >
-      <div className="flex items-baseline justify-between gap-4">
-        <span className="text-[16px] font-medium text-ink">
+    <Link href={`/jobs/${job.id}`} className="tile">
+      <div className="flex items-center justify-between gap-4">
+        <span className="text-[16px] font-medium">
           #{job.id} · {deviceName || `Device #${job.device_id}`}
         </span>
-        <span
-          className={`tabular-nums text-[14px] font-medium ${
-            isAlert ? "text-mark" : isMuted ? "text-measure" : "text-ink"
-          }`}
-        >
-          {label}
-        </span>
+        <span className={`chip tabular-nums ${chipTone(job)}`}>{label}</span>
       </div>
       <p className="mt-1 text-[14px] text-ink">{summaryLine(job)}</p>
       <p className="mt-1 text-[13px] leading-[1.4] text-measure">
