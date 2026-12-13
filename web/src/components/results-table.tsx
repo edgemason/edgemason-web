@@ -1,8 +1,9 @@
+import { recipeName, skipText } from "@/lib/names";
 import type { JobCandidate, JobDetail } from "@/lib/types";
 
 function vsLimitLabel(cand: JobCandidate, limits: JobDetail["limits"]): string {
   if (cand.status === "failed") return "failed";
-  if (cand.status === "skipped") return cand.skip_reason || "skipped";
+  if (cand.status === "skipped") return skipText(cand.skip_reason);
   if (cand.status !== "completed") return cand.status;
 
   if (cand.latency_p50_ms !== null && cand.latency_p50_ms > limits.latency_ms) {
@@ -24,8 +25,7 @@ export function ResultsTable({ job }: { job: JobDetail }) {
   const { limits } = job;
 
   return (
-    <section className="box mt-4">
-      <h2 className="text-[18px] font-medium">Results</h2>
+    <section>
       <div className="mt-3 overflow-x-auto rounded-2xl bg-paper px-4">
         <table className="w-full min-w-[720px] border-collapse text-left text-[15px]">
           <thead>
@@ -52,7 +52,7 @@ export function ResultsTable({ job }: { job: JobDetail }) {
               return (
                 <tr key={cand.id} className="border-b border-rule">
                   <td className="py-3 pr-4 font-medium text-ink">
-                    {cand.recipe}
+                    {recipeName(cand.recipe)}
                     {isWinner && <span className="chip chip-ok ml-2">winner</span>}
                   </td>
                   <td

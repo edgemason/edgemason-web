@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { PipelineRegister } from "@/components/pipeline-register";
+import { ResultCharts } from "@/components/result-charts";
+import { ResultSummary } from "@/components/result-summary";
 import { ResultsTable } from "@/components/results-table";
 import { getJobDetail } from "@/lib/api";
 import type { JobDetail } from "@/lib/types";
@@ -66,41 +68,38 @@ export default function JobDetailPage() {
     return <p className="py-6 text-[14px] text-measure">Loading measurement #{params.id}…</p>;
   }
 
-  const winner = job.candidates.find((c) => c.id === job.winner_candidate_id);
+  const finished = job.status !== "pending" && job.status !== "running";
 
   return (
-    <section>
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="page-title">
-            Measurement #{job.id}
-          </h1>
-          <p className="mt-2 text-[13px] leading-[1.4] text-measure">
-            Device #{job.device_id} · Preprocessing: {job.preprocess_mode} · Limits: latency &le;{" "}
-            {job.limits.latency_ms} ms, memory &le; {job.limits.memory_mb} MB, accuracy drop &le;{" "}
-            {(job.limits.accuracy_drop * 100).toFixed(2)}%
-          </p>
-        </div>
-        <Link href="/jobs" className="btn-outline">
-          Back to measurements
-        </Link>
+    <section className="mx-auto max-w-[920px]">
+      <div className="text-center">
+        <h1 className="page-title">Test #{job.id}</h1>
+        <p className="mt-2 text-[13px] leading-[1.6] text-measure">
+          Device #{job.device_id} · Limits: {job.limits.latency_ms} ms per image,{" "}
+          {job.limits.memory_mb} MB memory, {(job.limits.accuracy_drop * 100).toFixed(2)} points
+          accuracy loss · Preprocessing: {job.preprocess_mode}
+        </p>
       </div>
 
-      {job.failure_reason && (
-        <p className="mt-4 text-[14px] text-mark">Failure: {job.failure_reason}</p>
-      )}
-      {job.note && <p className="mt-4 text-[13px] text-measure">{job.note}</p>}
+      {job.note && <p className="mt-4 text-center text-[13px] text-measure">{job.note}</p>}
 
-      <PipelineRegister job={job} />
-      <ResultsTable job={job} />
+      <ResultSummary job={job} />
+      <ResultCharts job={job} />
 
-      {winner?.download_url && (
-        <div className="mt-6">
-          <a href={winner.download_url} className="btn">
-            Download winner (.onnx)
-          </a>
-        </div>
-      )}
+      <details className="box mt-4">
+        <summary className="cursor-pointer text-[15px] font-medium">All numbers</summary>
+        <ResultsTable job={job} />
+      </details>
+      <details className="box mt-4" open={!finished}>
+        <summary className="cursor-pointer text-[15px] font-medium">Steps</summary>
+        <PipelineRegister job={job} />
+      </details>
+
+      <div className="mt-6 text-center">
+        <Link href="/jobs" className="btn-outline">
+          Back to all tests
+        </Link>
+      </div>
     </section>
   );
 }

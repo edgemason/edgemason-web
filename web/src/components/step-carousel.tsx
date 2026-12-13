@@ -88,7 +88,7 @@ export function StepCarousel() {
           {STEPS.map((step, n) => (
             <div
               key={step.title}
-              className="flex basis-full shrink-0 flex-wrap items-center gap-10 p-10"
+              className="flex basis-full shrink-0 flex-wrap items-center justify-center gap-10 p-10"
               role="group"
               aria-roledescription="slide"
               aria-label={`Step ${n + 1} of ${STEPS.length}`}
@@ -107,7 +107,7 @@ export function StepCarousel() {
                   {step.icon}
                 </svg>
               </div>
-              <div className="min-w-0 flex-[1_1_260px]">
+              <div className="min-w-0 flex-[0_1_420px]">
                 <p className="text-[14px] font-medium text-accent">
                   Step {n + 1} of {STEPS.length}
                 </p>

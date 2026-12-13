@@ -1,3 +1,4 @@
+import { recipeName, skipText } from "@/lib/names";
 import type { JobDetail } from "@/lib/types";
 
 const BASE_STEPS = [
@@ -7,7 +8,7 @@ const BASE_STEPS = [
 ];
 
 export function PipelineRegister({ job }: { job: JobDetail }) {
-  const candidateRecipes = job.candidates.map((c) => c.recipe);
+  const candidateRecipes = job.candidates.map((c) => recipeName(c.recipe));
   const steps = [...BASE_STEPS, ...candidateRecipes];
   const isTerminal =
     job.status === "succeeded" ||
@@ -16,8 +17,7 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
     job.status === "cancelled";
 
   return (
-    <section className="box mt-6">
-      <h2 className="text-[18px] font-medium">Pipeline</h2>
+    <section>
       <ol className="mt-3 divide-y divide-rule">
         {steps.map((label, idx) => {
           const stepNum = idx + 1;
@@ -45,7 +45,7 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
               markerTone = "text-measure";
               labelTone = "text-ink";
             } else if (cand.status === "skipped") {
-              marker = cand.skip_reason ? `skipped (${cand.skip_reason})` : "skipped";
+              marker = cand.skip_reason ? `skipped: ${skipText(cand.skip_reason)}` : "skipped";
               markerTone = "text-measure";
               labelTone = "text-measure";
             }
