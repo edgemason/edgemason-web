@@ -218,6 +218,10 @@ export function NewJobForm() {
           model used a custom class-index order, label accuracy will be wrong and this cannot be
           detected automatically.
         </p>
+        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
+          Use at least a few thousand eval images if you want to detect accuracy drops of about 1
+          point — with 3,000 images, scores already vary by roughly ±0.9 points just by chance.
+        </p>
         {errors.dataset && <p className="mt-1.5 text-[13px] text-mark">{errors.dataset}</p>}
       </div>
 
@@ -248,14 +252,65 @@ export function NewJobForm() {
             Raw [0,255] — Keras EfficientNet, EfficientNetV2, MobileNet v3, ConvNeXt
           </option>
         </select>
-        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Check your model&apos;s source page (model card, README, or training repo) to find out
-          which one it needs — this can&apos;t be detected automatically from the file.
+        <p className="mt-1.5 text-[13px] leading-[1.4] text-ink font-medium">
+          Picking the wrong one won&apos;t show an error — the job will just quietly report lower
+          accuracy than the model actually has. This can&apos;t be detected from the file; it has
+          to match how the model was actually trained.
         </p>
+        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
+          <span className="font-medium text-ink">Fine-tuned / transfer-learning from a
+          pretrained model</span> (ResNet, VGG, MobileNet, EfficientNet, etc.): use the{" "}
+          <span className="italic">same</span> mode that base architecture always required.
+          Fine-tuning only continues training weights that already expect a specific input
+          format — it doesn&apos;t reset that expectation, even if you retrained every layer.
+        </p>
+        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
+          <span className="font-medium text-ink">Fully custom, trained from scratch</span> (no
+          pretrained weights at all): there&apos;s no public convention to look up — check your{" "}
+          <span className="italic">own</span> training code for whatever normalization you
+          applied to images before training (e.g. did you divide by 255? subtract a mean?). Use
+          that same one here.
+        </p>
+        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
+          By default this is set to the ImageNet mean/std procedure, since that&apos;s what most
+          current pretrained models expect — but if your model is fully custom and used a
+          different convention while training, change it before submitting.
+        </p>
+        <p className="mt-1 text-[13px] leading-[1.4] text-measure">
+          How to find out: search for &quot;&lt;your model&gt; preprocessing&quot; or paste your
+          model&apos;s name/source into an LLM and ask which input format it expects. Look for
+          these clues in the model card, README, or training code:
+        </p>
+        <ul className="mt-1 ml-4 list-disc text-[13px] leading-[1.5] text-measure">
+          <li>
+            <code>Normalize(mean=[0.485,...], std=[0.229,...])</code> or similar → ImageNet
+            mean/std
+          </li>
+          <li>output scaled to <code>[-1, 1]</code> → Symmetric</li>
+          <li>
+            <code>preprocess_input</code> with <code>mode=&apos;caffe&apos;</code>, or mentions of
+            BGR / channel order → Caffe
+          </li>
+          <li>
+            <code>preprocess_input</code> with <code>mode=&apos;tf&apos;</code> → Symmetric;{" "}
+            <code>mode=&apos;torch&apos;</code> → ImageNet mean/std
+          </li>
+          <li>
+            a <code>Rescaling</code>/<code>Normalization</code> layer built into the model itself
+            → Raw [0,255] (don&apos;t normalize again — the model already does it)
+          </li>
+          <li>nothing above applies, fully custom-trained → Plain [0,1]</li>
+        </ul>
         {errors.preprocess_mode && (
           <p className="mt-1.5 text-[13px] text-mark">{errors.preprocess_mode}</p>
         )}
       </div>
+
+      <p className="text-[13px] leading-[1.4] text-measure">
+        <span className="font-medium text-ink">Not sure what limits to set?</span> Start loose
+        (e.g. latency 1000 ms, memory 2000 MB, drop 10%), check the fp32 baseline numbers your
+        device reports, then tighten them in a second run.
+      </p>
 
       <div>
         <label htmlFor="limit_latency_ms" className="block text-[14px] font-medium text-ink">
@@ -271,6 +326,11 @@ export function NewJobForm() {
           onChange={(e) => setLimitLatencyMs(e.target.value)}
           className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
         />
+        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
+          Typical (median) time to run one image through the model on your device, over 100 runs
+          after a warm-up. Image loading isn&apos;t counted. A hot or under-powered device will
+          report slower times.
+        </p>
       </div>
 
       <div>
@@ -287,6 +347,11 @@ export function NewJobForm() {
           onChange={(e) => setLimitMemoryMb(e.target.value)}
           className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
         />
+        <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
+          Peak memory of the whole test program on your device — Python, ONNX Runtime and the
+          model together — not just the model file size. The runtime alone takes tens of MB, so a
+          limit near your model&apos;s file size will reject every candidate.
+        </p>
       </div>
 
       <div>
@@ -305,7 +370,8 @@ export function NewJobForm() {
           className="tabular-nums mt-1.5 w-full border-b border-rule bg-paper py-1.5 text-[15px] text-ink"
         />
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">
-          Accepted as a percentage (e.g. 1 = 1.0% max accuracy drop vs fp32 baseline).
+          In percentage points vs the fp32 baseline: 1 means a model scoring 60.0% may drop to
+          59.0%, not to 60.0% × 0.99.
         </p>
         {errors.limits && <p className="mt-1.5 text-[13px] text-mark">{errors.limits}</p>}
       </div>
