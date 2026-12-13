@@ -27,13 +27,14 @@ export function ResultsTable({ job }: { job: JobDetail }) {
     <section className="py-6">
       <h2 className="text-[20px] font-medium leading-[1.2] text-ink">Results</h2>
       <div className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-[600px] border-collapse text-left text-[15px]">
+        <table className="w-full min-w-[720px] border-collapse text-left text-[15px]">
           <thead>
             <tr className="border-b border-rule text-[13px] font-normal text-measure">
               <th className="py-2.5 pr-4 font-normal">candidate</th>
               <th className="py-2.5 px-4 text-right font-normal">latency p50</th>
               <th className="py-2.5 px-4 text-right font-normal">peak memory</th>
               <th className="py-2.5 px-4 text-right font-normal">top-1 accuracy</th>
+              <th className="py-2.5 px-4 text-right font-normal">top-5 accuracy</th>
               <th className="py-2.5 pl-4 text-right font-normal">vs. limit</th>
             </tr>
           </thead>
@@ -75,6 +76,9 @@ export function ResultsTable({ job }: { job: JobDetail }) {
                   >
                     {cand.accuracy !== null ? `${(cand.accuracy * 100).toFixed(2)}%` : "—"}
                   </td>
+                  <td className="tabular-nums py-3 px-4 text-right font-medium text-ink">
+                    {cand.accuracy_top5 !== null ? `${(cand.accuracy_top5 * 100).toFixed(2)}%` : "—"}
+                  </td>
                   <td
                     className={`py-3 pl-4 text-right text-[14px] ${
                       overLatency || overMemory || overAccDrop || cand.status === "failed"
@@ -98,6 +102,7 @@ export function ResultsTable({ job }: { job: JobDetail }) {
               <td className="tabular-nums py-3 px-4 text-right">
                 drop &le; {(limits.accuracy_drop * 100).toFixed(2)}%
               </td>
+              <td className="py-3 px-4 text-right">—</td>
               <td className="py-3 pl-4 text-right">—</td>
             </tr>
           </tbody>

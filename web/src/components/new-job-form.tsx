@@ -17,7 +17,7 @@ export function NewJobForm() {
 
   const [devices, setDevices] = useState<DeviceSummary[] | null>(null);
   const [deviceId, setDeviceId] = useState<string>("");
-  const [preprocessMode, setPreprocessMode] = useState<PreprocessMode>("zero_to_one");
+  const [preprocessMode, setPreprocessMode] = useState<PreprocessMode>("imagenet_meanstd");
   const [limitLatencyMs, setLimitLatencyMs] = useState<string>("20");
   const [limitMemoryMb, setLimitMemoryMb] = useState<string>("500");
   const [limitAccuracyDropPct, setLimitAccuracyDropPct] = useState<string>("1");
@@ -232,14 +232,20 @@ export function NewJobForm() {
           onChange={(e) => setPreprocessMode(e.target.value as PreprocessMode)}
           className="mt-1.5 w-full border border-rule bg-paper px-3 py-2 text-[15px] text-ink"
         >
-          <option value="zero_to_one">
-            Plain [0,1] — custom-trained models, no ImageNet pretraining (default)
-          </option>
           <option value="imagenet_meanstd">
-            ImageNet mean/std — most ResNet, MobileNet, EfficientNet, VGG checkpoints
+            ImageNet mean/std — PyTorch/torchvision/timm models, Keras DenseNet (default)
+          </option>
+          <option value="zero_to_one">
+            Plain [0,1] — custom-trained models, no ImageNet pretraining
           </option>
           <option value="symmetric">
-            Symmetric [-1,1] — Inception v3, Xception, some Keras-native exports
+            Symmetric [-1,1] — Keras MobileNet v1/v2, Inception v3, Xception, NASNet
+          </option>
+          <option value="caffe">
+            Caffe (BGR, mean-subtracted) — Keras ResNet50/101/152 v1, VGG16/19
+          </option>
+          <option value="raw_0_255">
+            Raw [0,255] — Keras EfficientNet, EfficientNetV2, MobileNet v3, ConvNeXt
           </option>
         </select>
         <p className="mt-1.5 text-[13px] leading-[1.4] text-measure">

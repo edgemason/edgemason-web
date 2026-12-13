@@ -1,4 +1,4 @@
-export type PreprocessMode = "zero_to_one" | "imagenet_meanstd" | "symmetric";
+export type PreprocessMode = "zero_to_one" | "imagenet_meanstd" | "symmetric" | "caffe" | "raw_0_255";
 
 export interface DeviceFinding {
   code: string | null;
@@ -55,6 +55,7 @@ export interface JobCandidate {
   recipe: string;
   status: string;
   accuracy: number | null;
+  accuracy_top5: number | null;
   accuracy_drop: number | null;
   latency_p50_ms: number | null;
   memory_peak_mb: number | null;

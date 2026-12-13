@@ -9,7 +9,11 @@ import onnx
 from onnxruntime.quantization import CalibrationDataReader
 from PIL import Image
 
-VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric")
+VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255")
+# Modes for ImageNet-pretrained checkpoints, which are evaluated with resize + center crop.
+_CENTER_CROP_MODES = frozenset({"imagenet_meanstd", "symmetric", "caffe", "raw_0_255"})
+# Keras/Caffe "caffe" mode: BGR channel order, per-channel mean subtraction on the 0-255 scale.
+_CAFFE_MEAN_BGR = np.array([103.939, 116.779, 123.68], dtype=np.float32)
 _IMAGENET_MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 _IMAGENET_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 
@@ -96,7 +100,28 @@ def _apply_preprocess(arr: np.ndarray, channels: int, preprocess_mode: str) -> n
         if channels == 3:
             return (arr - _IMAGENET_MEAN) / _IMAGENET_STD
         return (arr - _IMAGENET_MEAN.mean()) / _IMAGENET_STD.mean()
+    if preprocess_mode == "raw_0_255":
+        return arr * np.float32(255.0)
+    if preprocess_mode == "caffe":
+        scaled = arr * np.float32(255.0)
+        if channels == 3:
+            return scaled[..., ::-1] - _CAFFE_MEAN_BGR
+        return scaled - _CAFFE_MEAN_BGR.mean()
     raise ValueError(f"Unsupported preprocess_mode: {preprocess_mode}")
+
+
+_CENTER_CROP_RATIO = 0.875  # standard ImageNet eval: resize to 256, center-crop 224
+
+
+def _resize_center_crop(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    height, width = size
+    scale = max(height / img.height, width / img.width) / _CENTER_CROP_RATIO
+    new_w = max(width, round(img.width * scale))
+    new_h = max(height, round(img.height * scale))
+    resized = img.resize((new_w, new_h), Image.Resampling.BILINEAR)
+    left = round((new_w - width) / 2)
+    top = round((new_h - height) / 2)
+    return resized.crop((left, top, left + width, top + height))
 
 
 def _decode_image(
@@ -110,7 +135,10 @@ def _decode_image(
         img.load()
         mode = "L" if channels == 1 else "RGB"
         converted = img.convert(mode)
-        resized = converted.resize((size[1], size[0]), Image.Resampling.BILINEAR)
+        if preprocess_mode in _CENTER_CROP_MODES:
+            resized = _resize_center_crop(converted, size)
+        else:
+            resized = converted.resize((size[1], size[0]), Image.Resampling.BILINEAR)
         arr = np.asarray(resized, dtype=np.float32) / 255.0
     if channels == 1 and arr.ndim == 2:
         arr = arr[:, :, np.newaxis]

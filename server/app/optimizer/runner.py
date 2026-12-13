@@ -12,7 +12,7 @@ from app.optimizer.dataset import (
     DatasetEvalError,
     load_and_validate_dataset,
 )
-from app.optimizer.evaluate import measure_accuracy
+from app.optimizer.evaluate import measure_top1_top5
 from app.optimizer.gate import gate_candidate
 from app.optimizer.inputs import save_samples_cache
 from app.optimizer.quantize import (
@@ -155,8 +155,8 @@ async def run_job(
             job.progress_label = "measuring baseline fp32 accuracy"
             await db.commit()
 
-        baseline_acc = await asyncio.to_thread(
-            measure_accuracy, model_path, prepared.eval_samples, prepared.input_name
+        baseline_acc, baseline_top5 = await asyncio.to_thread(
+            measure_top1_top5, model_path, prepared.eval_samples, prepared.input_name
         )
 
         async with session_maker() as db:
@@ -273,10 +273,10 @@ async def run_job(
                     continue
 
                 if recipe == "fp32":
-                    acc = baseline_acc
+                    acc, top5 = baseline_acc, baseline_top5
                 else:
-                    acc = await asyncio.to_thread(
-                        measure_accuracy, out_path, prepared.eval_samples, prepared.input_name
+                    acc, top5 = await asyncio.to_thread(
+                        measure_top1_top5, out_path, prepared.eval_samples, prepared.input_name
                     )
                 acc_drop = baseline_acc - acc
 
@@ -295,6 +295,7 @@ async def run_job(
                     ).scalar_one()
                     cand.artifact_path = str(out_path)
                     cand.accuracy = acc
+                    cand.accuracy_top5 = top5
                     cand.accuracy_drop = acc_drop
                     if await_device:
                         cand.status = "pending"

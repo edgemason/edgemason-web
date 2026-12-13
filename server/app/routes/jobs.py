@@ -26,7 +26,7 @@ class CreateJobRequest(BaseModel):
     limit_latency_ms: int
     limit_memory_mb: int
     limit_accuracy_drop: float
-    preprocess_mode: str = "zero_to_one"
+    preprocess_mode: str = "imagenet_meanstd"
 
 
 @router.post("", status_code=201)
@@ -180,6 +180,7 @@ async def get_job_detail(
                 "recipe": c.recipe,
                 "status": c.status,
                 "accuracy": c.accuracy,
+                "accuracy_top5": c.accuracy_top5,
                 "accuracy_drop": c.accuracy_drop,
                 "latency_p50_ms": c.latency_p50_ms,
                 "memory_peak_mb": c.memory_peak_mb,

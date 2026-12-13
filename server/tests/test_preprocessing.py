@@ -46,8 +46,68 @@ def test_decode_image_preprocess_modes() -> None:
     np.testing.assert_allclose(arr_img[0, 1], (0.6 - 0.456) / 0.224, atol=1e-5)
     np.testing.assert_allclose(arr_img[0, 2], (0.8 - 0.406) / 0.225, atol=1e-5)
 
+    arr_raw = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="raw_0_255")
+    np.testing.assert_allclose(arr_raw[0, 0], 102.0, atol=1e-3)
+    np.testing.assert_allclose(arr_raw[0, 1], 153.0, atol=1e-3)
+    np.testing.assert_allclose(arr_raw[0, 2], 204.0, atol=1e-3)
+
+    # caffe: channels reordered to BGR, then per-channel mean subtracted on the 0-255 scale
+    arr_caffe = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="caffe")
+    np.testing.assert_allclose(arr_caffe[0, 0], 204.0 - 103.939, atol=1e-3)
+    np.testing.assert_allclose(arr_caffe[0, 1], 153.0 - 116.779, atol=1e-3)
+    np.testing.assert_allclose(arr_caffe[0, 2], 102.0 - 123.68, atol=1e-3)
+
+    arr_caffe_nhwc = _decode_image(raw, (4, 4), 3, is_nhwc=True, preprocess_mode="caffe")
+    np.testing.assert_allclose(arr_caffe_nhwc[0, :, :, 0], 204.0 - 103.939, atol=1e-3)
+
     with pytest.raises(ValueError, match="Unsupported preprocess_mode"):
         _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="invalid")
+
+
+def test_imagenet_meanstd_center_crops_instead_of_stretching() -> None:
+    # 32x16 image: red centre column band, blue edges. Center crop keeps only red; stretching keeps blue.
+    img = Image.new("RGB", (32, 16), (0, 0, 255))
+    img.paste((255, 0, 0), (6, 0, 26, 16))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    raw = buf.getvalue()
+
+    cropped = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode="imagenet_meanstd")
+    assert cropped.shape == (1, 3, 8, 8)
+    np.testing.assert_allclose(cropped[0, 0], (1.0 - 0.485) / 0.229, atol=1e-5)
+    np.testing.assert_allclose(cropped[0, 2], (0.0 - 0.406) / 0.225, atol=1e-5)
+
+    stretched = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode="zero_to_one")
+    assert stretched[0, 2, :, 0].mean() > 0.5
+
+    # Every pretrained-checkpoint mode crops; only zero_to_one keeps the plain stretch.
+    for mode in ("symmetric", "caffe", "raw_0_255"):
+        arr = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode=mode)
+        blue_idx = 0 if mode == "caffe" else 2
+        red_idx = 2 if mode == "caffe" else 0
+        assert arr[0, red_idx].min() > arr[0, blue_idx].max(), mode
+
+
+def test_measure_top1_top5(tmp_path: Path) -> None:
+    import onnx
+    from onnx import TensorProto, helper
+
+    from app.optimizer.evaluate import measure_top1_top5
+
+    graph = helper.make_graph(
+        [helper.make_node("Identity", ["x"], ["y"])],
+        "id",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, [1, 10])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, [1, 10])],
+    )
+    model_path = tmp_path / "id.onnx"
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)]), model_path)
+
+    scores = np.arange(10, dtype=np.float32)[None]  # class 9 highest, classes 5..9 are top-5
+    samples = [(scores, 9), (scores, 6), (scores, 0)]
+    top1, top5 = measure_top1_top5(model_path, samples, "x")
+    assert top1 == pytest.approx(1 / 3)
+    assert top5 == pytest.approx(2 / 3)
 
 
 def test_sort_class_names_numeric_and_lexicographic() -> None:
@@ -140,10 +200,10 @@ async def test_jobs_api_preprocess_mode_validation_and_ui(client: AsyncClient) -
     default_job_id = default_resp.json()["job_id"]
     detail_default = await client.get(f"/api/v1/jobs/{default_job_id}")
     assert detail_default.status_code == 200
-    assert detail_default.json()["preprocess_mode"] == "zero_to_one"
+    assert detail_default.json()["preprocess_mode"] == "imagenet_meanstd"
 
-    # 3. All three valid modes accepted & rendered on /jobs/{id}
-    for mode in ("zero_to_one", "imagenet_meanstd", "symmetric"):
+    # 3. All valid modes accepted & rendered on /jobs/{id}
+    for mode in ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255"):
         m_id, d_id = await _upload_pair()
         resp = await client.post(
             "/api/v1/jobs",
