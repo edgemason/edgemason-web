@@ -28,11 +28,11 @@ export default function RootLayout({
         variables: {
           fontFamily: "var(--font-plex-mono)",
           colorBackground: "#F3F0E8",
-          colorText: "#15181D",
+          colorForeground: "#15181D",
           colorPrimary: "#D43F2E",
           colorNeutral: "#15181D",
-          colorInputBackground: "#F3F0E8",
-          colorInputText: "#15181D",
+          colorInput: "#F3F0E8",
+          colorInputForeground: "#15181D",
           borderRadius: "0",
         },
       }}

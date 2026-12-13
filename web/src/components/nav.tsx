@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { SignedIn, UserButton } from "@clerk/nextjs";
+import { Show, UserButton } from "@clerk/nextjs";
 
 export function Nav() {
   return (
@@ -21,9 +21,9 @@ export function Nav() {
             </Link>
           </nav>
         </div>
-        <SignedIn>
+        <Show when="signed-in">
           <UserButton />
-        </SignedIn>
+        </Show>
       </div>
     </header>
   );
