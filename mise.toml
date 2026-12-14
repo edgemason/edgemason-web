@@ -1,6 +1,7 @@
 [tools]
 go = "1.27.4"
 python = "3.13"
+uv = "0.13.6"
 
 [tasks.test]
 description = "Run the agent Go tests"

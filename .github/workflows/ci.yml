@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server-tests:
+    name: Server tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: edgemason
+          POSTGRES_PASSWORD: edgemason
+          POSTGRES_DB: edgemason
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd="pg_isready -U edgemason -d edgemason"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql+asyncpg://edgemason:edgemason@localhost:5433/edgemason
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Install server dependencies
+        working-directory: server
+        run: uv sync --locked
+
+      - name: Run database migrations
+        working-directory: server
+        run: uv run alembic upgrade head
+
+      - name: Run server tests
+        working-directory: server
+        run: uv run pytest
+
+  agent-tests:
+    name: Agent tests
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Vet agent
+        run: mise run vet
+
+      - name: Test agent
+        run: mise run test
+
+  agent-build:
+    name: Agent build (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch:
+          - arm64
+          - armv6
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Build agent (${{ matrix.arch }})
+        run: mise run build-${{ matrix.arch }}
+
+      - name: Verify ARM binary architecture
+        run: |
+          out=$(file "agent/dist/edgemason-agent-${{ matrix.arch }}")
+          echo "$out"
+          if [ "${{ matrix.arch }}" = "arm64" ]; then
+            echo "$out" | grep -q "ARM aarch64"
+          else
+            echo "$out" | grep -q "ELF 32-bit LSB executable, ARM"
+          fi
