@@ -1,0 +1,572 @@
+{
+  "label": "parallel",
+  "machine": {
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "logical_cores": 16,
+    "total_ram_mb": 15679.4,
+    "python_version": "3.13.18",
+    "onnxruntime_version": "1.32.0",
+    "git_sha": "cc455189b328f1a26628c93b7bbb99b183e086a5",
+    "timestamp": "2026-12-15T13:42:24.283244+00:00"
+  },
+  "flags": {
+    "model": "../artifacts/2/input.onnx",
+    "samples": "../artifacts/2/_samples_cache/eval_tensors.npy",
+    "cal_count": 50,
+    "workers": [
+      1,
+      2,
+      4,
+      8,
+      15
+    ],
+    "repeats": 3,
+    "warmup": 1,
+    "mode": "both"
+  },
+  "caveats": [
+    "Pseudo-labels: fp32 model's own top-1 prediction per image (baseline_acc=1.0).",
+    "Job mode excludes DB writes, dataset unzip/decode, and Pi-side latency measurement."
+  ],
+  "scan": [
+    {
+      "workers": 1,
+      "timings_s": [
+        66.8555,
+        61.8171,
+        62.3522
+      ],
+      "median_s": 62.3522,
+      "min_s": 61.8171,
+      "max_s": 66.8555,
+      "peak_rss_mb_runs": [
+        337.96,
+        337.55,
+        336.73
+      ],
+      "peak_rss_mb": 337.96,
+      "speedup": 1.0,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "ranking": [
+        {
+          "node": "/features/features.5/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.13
+        },
+        {
+          "node": "/features/features.1/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.10/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.4/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.3/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06000000000000005
+        },
+        {
+          "node": "/features/features.5/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06000000000000005
+        },
+        {
+          "node": "/features/features.0/features.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.1/conv/conv.1/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.12/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.4/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.13/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.040000000000000036
+        },
+        {
+          "node": "/features/features.2/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.040000000000000036
+        },
+        {
+          "node": "/features/features.10/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.10/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.14/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.16/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.6/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.8/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.8/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.9/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.9/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.11/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.12/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.15/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.15/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.16/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.17/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.3/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.4/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.5/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.7/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.7/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.11/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.13/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.16/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.18/features.18.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.6/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.6/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.8/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/classifier/classifier.1/Gemm",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        }
+      ]
+    },
+    {
+      "workers": 2,
+      "timings_s": [
+        62.6131,
+        64.3918,
+        66.2181
+      ],
+      "median_s": 64.3918,
+      "min_s": 62.6131,
+      "max_s": 66.2181,
+      "peak_rss_mb_runs": [
+        940.19,
+        940.4,
+        935.71
+      ],
+      "peak_rss_mb": 940.4,
+      "speedup": 0.968,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 4,
+      "timings_s": [
+        71.4165,
+        79.8502,
+        76.0671
+      ],
+      "median_s": 76.0671,
+      "min_s": 71.4165,
+      "max_s": 79.8502,
+      "peak_rss_mb_runs": [
+        1595.61,
+        1595.82,
+        1602.03
+      ],
+      "peak_rss_mb": 1602.03,
+      "speedup": 0.82,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 8,
+      "timings_s": [
+        73.271,
+        75.0954,
+        78.4631
+      ],
+      "median_s": 75.0954,
+      "min_s": 73.271,
+      "max_s": 78.4631,
+      "peak_rss_mb_runs": [
+        2812.15,
+        2836.93,
+        2910.89
+      ],
+      "peak_rss_mb": 2910.89,
+      "speedup": 0.83,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 15,
+      "timings_s": [
+        76.3109,
+        69.6437,
+        82.4971
+      ],
+      "median_s": 76.3109,
+      "min_s": 69.6437,
+      "max_s": 82.4971,
+      "peak_rss_mb_runs": [
+        4945.17,
+        4949.73,
+        4799.29
+      ],
+      "peak_rss_mb": 4949.73,
+      "speedup": 0.817,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    }
+  ],
+  "job": [
+    {
+      "workers": 1,
+      "timings_s": [
+        74.2674,
+        68.9954,
+        68.8397
+      ],
+      "scan_timings_s": [
+        64.762,
+        63.6544,
+        63.042
+      ],
+      "median_s": 68.9954,
+      "scan_median_s": 63.6544,
+      "scan_share": 0.9226,
+      "min_s": 68.8397,
+      "max_s": 74.2674,
+      "peak_rss_mb_runs": [
+        354.27,
+        354.21,
+        354.59
+      ],
+      "peak_rss_mb": 354.59,
+      "speedup": 1.0,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 2,
+      "timings_s": [
+        68.7581,
+        72.6599,
+        68.8365
+      ],
+      "scan_timings_s": [
+        63.6614,
+        64.1696,
+        63.704
+      ],
+      "median_s": 68.8365,
+      "scan_median_s": 63.704,
+      "scan_share": 0.9254,
+      "min_s": 68.7581,
+      "max_s": 72.6599,
+      "peak_rss_mb_runs": [
+        931.48,
+        932.96,
+        928.82
+      ],
+      "peak_rss_mb": 932.96,
+      "speedup": 1.002,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 4,
+      "timings_s": [
+        74.4466,
+        79.1928,
+        74.3216
+      ],
+      "scan_timings_s": [
+        68.8377,
+        70.0043,
+        69.001
+      ],
+      "median_s": 74.4466,
+      "scan_median_s": 69.001,
+      "scan_share": 0.9269,
+      "min_s": 74.3216,
+      "max_s": 79.1928,
+      "peak_rss_mb_runs": [
+        1584.88,
+        1597.32,
+        1581.29
+      ],
+      "peak_rss_mb": 1597.32,
+      "speedup": 0.927,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 8,
+      "timings_s": [
+        73.871,
+        79.3492,
+        75.7616
+      ],
+      "scan_timings_s": [
+        68.3883,
+        74.1351,
+        69.7816
+      ],
+      "median_s": 75.7616,
+      "scan_median_s": 69.7816,
+      "scan_share": 0.9211,
+      "min_s": 73.871,
+      "max_s": 79.3492,
+      "peak_rss_mb_runs": [
+        2885.23,
+        2821.54,
+        2817.17
+      ],
+      "peak_rss_mb": 2885.23,
+      "speedup": 0.911,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 15,
+      "timings_s": [
+        72.5634,
+        76.9827,
+        72.0875
+      ],
+      "scan_timings_s": [
+        67.3314,
+        68.7301,
+        66.6572
+      ],
+      "median_s": 72.5634,
+      "scan_median_s": 67.3314,
+      "scan_share": 0.9279,
+      "min_s": 72.0875,
+      "max_s": 76.9827,
+      "peak_rss_mb_runs": [
+        4851.2,
+        4841.99,
+        4914.91
+      ],
+      "peak_rss_mb": 4914.91,
+      "speedup": 0.951,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    }
+  ],
+  "baseline_comparison": {
+    "identical": true,
+    "position_diffs": 0,
+    "max_abs_sensitivity_diff": 0.0
+  }
+}
