@@ -1,0 +1,1207 @@
+{
+  "label": "after-real",
+  "any_invalid": false,
+  "machine": {
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "logical_cores": 16,
+    "process_cpu_count": 16,
+    "cpu_affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15
+    ],
+    "default_scan_workers": 15,
+    "total_ram_mb": 15679.4,
+    "python_version": "3.13.18",
+    "onnxruntime_version": "1.32.0",
+    "git_sha": "6a0ff877e3b2390fee4748c02c80175466a5693a",
+    "timestamp": "2026-12-15T18:42:51.636919+00:00"
+  },
+  "inputs": {
+    "model_path": "/run/media/dark/New Volume/Sem V Minor/edgemason/models/mobilenetv2.onnx",
+    "model_sha256": "1e27303b8ad70eb2580a95f272d96a5c098a1a945ab174d963b29a7b2b2acf69",
+    "samples_path": "/run/media/dark/New Volume/Sem V Minor/edgemason/models/samples/imagenetv2_mobilenetv2_256.npz",
+    "samples_sha256": "70fca55b42bd99a0c4610bf70f0ec015d4e6a5da225985b5d5033d6123ac2ec4",
+    "label_mode": "real_labels",
+    "cal_count": 50,
+    "eval_count": 100,
+    "baseline_acc": 0.58
+  },
+  "flags": {
+    "workers": [
+      1,
+      2,
+      4,
+      8,
+      15
+    ],
+    "repeats": 3,
+    "warmup": 1,
+    "mode": "both",
+    "cpus": null,
+    "breakdown": true,
+    "reference": "benchmarks/sensitivity-scan-before-real.json"
+  },
+  "scan": [
+    {
+      "workers": 1,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        15.564,
+        16.536,
+        22.1242
+      ],
+      "median_s": 16.536,
+      "min_s": 15.564,
+      "max_s": 22.1242,
+      "peak_rss_mb_runs": [
+        427.59,
+        426.53,
+        428.07
+      ],
+      "peak_rss_mb": 428.07,
+      "speedup": 1.0,
+      "zero_sensitivity_nodes": [
+        "/classifier/classifier.1/Gemm",
+        "/features/features.1/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.2/Conv",
+        "/features/features.11/conv/conv.2/Conv",
+        "/features/features.13/conv/conv.1/conv.1.0/Conv",
+        "/features/features.13/conv/conv.2/Conv",
+        "/features/features.14/conv/conv.1/conv.1.0/Conv",
+        "/features/features.15/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.2/Conv",
+        "/features/features.17/conv/conv.0/conv.0.0/Conv",
+        "/features/features.18/features.18.0/Conv",
+        "/features/features.3/conv/conv.0/conv.0.0/Conv",
+        "/features/features.3/conv/conv.2/Conv",
+        "/features/features.4/conv/conv.1/conv.1.0/Conv",
+        "/features/features.4/conv/conv.2/Conv",
+        "/features/features.6/conv/conv.0/conv.0.0/Conv",
+        "/features/features.6/conv/conv.1/conv.1.0/Conv",
+        "/features/features.6/conv/conv.2/Conv",
+        "/features/features.7/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.2/Conv",
+        "/features/features.9/conv/conv.1/conv.1.0/Conv"
+      ],
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "ranking": [
+        {
+          "node": "/features/features.1/conv/conv.1/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.5/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.5/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.0/features.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.2/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.8/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/classifier/classifier.1/Gemm",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.1/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.11/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.14/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.15/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.16/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.16/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.17/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.18/features.18.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.4/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.4/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.7/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.8/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.8/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.9/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.13/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.16/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.3/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.4/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.5/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        },
+        {
+          "node": "/features/features.14/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        },
+        {
+          "node": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        }
+      ]
+    },
+    {
+      "workers": 2,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        16.7219,
+        19.2267,
+        19.0031
+      ],
+      "median_s": 19.0031,
+      "min_s": 16.7219,
+      "max_s": 19.2267,
+      "peak_rss_mb_runs": [
+        880.25,
+        876.54,
+        865.08
+      ],
+      "peak_rss_mb": 880.25,
+      "speedup": 0.87,
+      "zero_sensitivity_nodes": [
+        "/classifier/classifier.1/Gemm",
+        "/features/features.1/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.2/Conv",
+        "/features/features.11/conv/conv.2/Conv",
+        "/features/features.13/conv/conv.1/conv.1.0/Conv",
+        "/features/features.13/conv/conv.2/Conv",
+        "/features/features.14/conv/conv.1/conv.1.0/Conv",
+        "/features/features.15/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.2/Conv",
+        "/features/features.17/conv/conv.0/conv.0.0/Conv",
+        "/features/features.18/features.18.0/Conv",
+        "/features/features.3/conv/conv.0/conv.0.0/Conv",
+        "/features/features.3/conv/conv.2/Conv",
+        "/features/features.4/conv/conv.1/conv.1.0/Conv",
+        "/features/features.4/conv/conv.2/Conv",
+        "/features/features.6/conv/conv.0/conv.0.0/Conv",
+        "/features/features.6/conv/conv.1/conv.1.0/Conv",
+        "/features/features.6/conv/conv.2/Conv",
+        "/features/features.7/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.2/Conv",
+        "/features/features.9/conv/conv.1/conv.1.0/Conv"
+      ],
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 4,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        15.9759,
+        18.4644,
+        13.7288
+      ],
+      "median_s": 15.9759,
+      "min_s": 13.7288,
+      "max_s": 18.4644,
+      "peak_rss_mb_runs": [
+        1341.85,
+        1360.89,
+        1344.35
+      ],
+      "peak_rss_mb": 1360.89,
+      "speedup": 1.035,
+      "zero_sensitivity_nodes": [
+        "/classifier/classifier.1/Gemm",
+        "/features/features.1/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.2/Conv",
+        "/features/features.11/conv/conv.2/Conv",
+        "/features/features.13/conv/conv.1/conv.1.0/Conv",
+        "/features/features.13/conv/conv.2/Conv",
+        "/features/features.14/conv/conv.1/conv.1.0/Conv",
+        "/features/features.15/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.2/Conv",
+        "/features/features.17/conv/conv.0/conv.0.0/Conv",
+        "/features/features.18/features.18.0/Conv",
+        "/features/features.3/conv/conv.0/conv.0.0/Conv",
+        "/features/features.3/conv/conv.2/Conv",
+        "/features/features.4/conv/conv.1/conv.1.0/Conv",
+        "/features/features.4/conv/conv.2/Conv",
+        "/features/features.6/conv/conv.0/conv.0.0/Conv",
+        "/features/features.6/conv/conv.1/conv.1.0/Conv",
+        "/features/features.6/conv/conv.2/Conv",
+        "/features/features.7/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.2/Conv",
+        "/features/features.9/conv/conv.1/conv.1.0/Conv"
+      ],
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 8,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        14.4177,
+        18.5186,
+        14.4905
+      ],
+      "median_s": 14.4905,
+      "min_s": 14.4177,
+      "max_s": 18.5186,
+      "peak_rss_mb_runs": [
+        2233.98,
+        2246.91,
+        2262.25
+      ],
+      "peak_rss_mb": 2262.25,
+      "speedup": 1.141,
+      "zero_sensitivity_nodes": [
+        "/classifier/classifier.1/Gemm",
+        "/features/features.1/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.2/Conv",
+        "/features/features.11/conv/conv.2/Conv",
+        "/features/features.13/conv/conv.1/conv.1.0/Conv",
+        "/features/features.13/conv/conv.2/Conv",
+        "/features/features.14/conv/conv.1/conv.1.0/Conv",
+        "/features/features.15/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.2/Conv",
+        "/features/features.17/conv/conv.0/conv.0.0/Conv",
+        "/features/features.18/features.18.0/Conv",
+        "/features/features.3/conv/conv.0/conv.0.0/Conv",
+        "/features/features.3/conv/conv.2/Conv",
+        "/features/features.4/conv/conv.1/conv.1.0/Conv",
+        "/features/features.4/conv/conv.2/Conv",
+        "/features/features.6/conv/conv.0/conv.0.0/Conv",
+        "/features/features.6/conv/conv.1/conv.1.0/Conv",
+        "/features/features.6/conv/conv.2/Conv",
+        "/features/features.7/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.2/Conv",
+        "/features/features.9/conv/conv.1/conv.1.0/Conv"
+      ],
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 15,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        19.4346,
+        15.0069,
+        19.1267
+      ],
+      "median_s": 19.1267,
+      "min_s": 15.0069,
+      "max_s": 19.4346,
+      "peak_rss_mb_runs": [
+        3574.85,
+        3800.14,
+        3764.63
+      ],
+      "peak_rss_mb": 3800.14,
+      "speedup": 0.865,
+      "zero_sensitivity_nodes": [
+        "/classifier/classifier.1/Gemm",
+        "/features/features.1/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.0/conv.0.0/Conv",
+        "/features/features.10/conv/conv.2/Conv",
+        "/features/features.11/conv/conv.2/Conv",
+        "/features/features.13/conv/conv.1/conv.1.0/Conv",
+        "/features/features.13/conv/conv.2/Conv",
+        "/features/features.14/conv/conv.1/conv.1.0/Conv",
+        "/features/features.15/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.1/conv.1.0/Conv",
+        "/features/features.16/conv/conv.2/Conv",
+        "/features/features.17/conv/conv.0/conv.0.0/Conv",
+        "/features/features.18/features.18.0/Conv",
+        "/features/features.3/conv/conv.0/conv.0.0/Conv",
+        "/features/features.3/conv/conv.2/Conv",
+        "/features/features.4/conv/conv.1/conv.1.0/Conv",
+        "/features/features.4/conv/conv.2/Conv",
+        "/features/features.6/conv/conv.0/conv.0.0/Conv",
+        "/features/features.6/conv/conv.1/conv.1.0/Conv",
+        "/features/features.6/conv/conv.2/Conv",
+        "/features/features.7/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.0/conv.0.0/Conv",
+        "/features/features.8/conv/conv.2/Conv",
+        "/features/features.9/conv/conv.1/conv.1.0/Conv"
+      ],
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    }
+  ],
+  "job": [
+    {
+      "workers": 1,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        26.5346,
+        21.4645,
+        26.6402
+      ],
+      "scan_timings_s": [
+        20.0502,
+        17.857,
+        23.2046
+      ],
+      "median_s": 26.5346,
+      "scan_median_s": 20.0502,
+      "scan_share": 0.7556,
+      "min_s": 21.4645,
+      "max_s": 26.6402,
+      "peak_rss_mb_runs": [
+        452.49,
+        442.26,
+        443.78
+      ],
+      "peak_rss_mb": 452.49,
+      "speedup": 1.0,
+      "candidate_accuracies": {
+        "fp32": {
+          "top1": 0.58,
+          "top5": 0.84
+        },
+        "int8_k1": {
+          "top1": 0.49,
+          "top5": 0.77
+        },
+        "int8_k2": {
+          "top1": 0.57,
+          "top5": 0.75
+        },
+        "int8_k4": {
+          "top1": 0.53,
+          "top5": 0.82
+        },
+        "int8_full": {
+          "top1": 0.48,
+          "top5": 0.79
+        }
+      },
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "ranking": [
+        {
+          "node": "/features/features.1/conv/conv.1/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.5/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.5/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.019999999999999907
+        },
+        {
+          "node": "/features/features.0/features.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.2/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.8/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/classifier/classifier.1/Gemm",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.1/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.11/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.14/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.15/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.16/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.16/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.17/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.18/features.18.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.4/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.4/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.6/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.7/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.8/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.8/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.9/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.10/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.13/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.16/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.3/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.4/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.5/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        },
+        {
+          "node": "/features/features.14/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        },
+        {
+          "node": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": -0.020000000000000018
+        }
+      ]
+    },
+    {
+      "workers": 2,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        25.2788,
+        23.8126,
+        20.3209
+      ],
+      "scan_timings_s": [
+        22.1091,
+        20.6841,
+        16.4796
+      ],
+      "median_s": 23.8126,
+      "scan_median_s": 20.6841,
+      "scan_share": 0.8686,
+      "min_s": 20.3209,
+      "max_s": 25.2788,
+      "peak_rss_mb_runs": [
+        848.77,
+        855.91,
+        846.99
+      ],
+      "peak_rss_mb": 855.91,
+      "speedup": 1.114,
+      "candidate_accuracies": {
+        "fp32": {
+          "top1": 0.58,
+          "top5": 0.84
+        },
+        "int8_k1": {
+          "top1": 0.49,
+          "top5": 0.77
+        },
+        "int8_k2": {
+          "top1": 0.57,
+          "top5": 0.75
+        },
+        "int8_k4": {
+          "top1": 0.53,
+          "top5": 0.82
+        },
+        "int8_full": {
+          "top1": 0.48,
+          "top5": 0.79
+        }
+      },
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 4,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        22.6764,
+        16.8533,
+        21.6968
+      ],
+      "scan_timings_s": [
+        19.5551,
+        13.4446,
+        18.44
+      ],
+      "median_s": 21.6968,
+      "scan_median_s": 18.44,
+      "scan_share": 0.8499,
+      "min_s": 16.8533,
+      "max_s": 22.6764,
+      "peak_rss_mb_runs": [
+        1330.37,
+        1326.66,
+        1316.14
+      ],
+      "peak_rss_mb": 1330.37,
+      "speedup": 1.223,
+      "candidate_accuracies": {
+        "fp32": {
+          "top1": 0.58,
+          "top5": 0.84
+        },
+        "int8_k1": {
+          "top1": 0.49,
+          "top5": 0.77
+        },
+        "int8_k2": {
+          "top1": 0.57,
+          "top5": 0.75
+        },
+        "int8_k4": {
+          "top1": 0.53,
+          "top5": 0.82
+        },
+        "int8_full": {
+          "top1": 0.48,
+          "top5": 0.79
+        }
+      },
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 8,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        16.7222,
+        24.2643,
+        17.4121
+      ],
+      "scan_timings_s": [
+        13.3605,
+        18.6076,
+        13.5937
+      ],
+      "median_s": 17.4121,
+      "scan_median_s": 13.5937,
+      "scan_share": 0.7807,
+      "min_s": 16.7222,
+      "max_s": 24.2643,
+      "peak_rss_mb_runs": [
+        2227.95,
+        2257.95,
+        2206.71
+      ],
+      "peak_rss_mb": 2257.95,
+      "speedup": 1.524,
+      "candidate_accuracies": {
+        "fp32": {
+          "top1": 0.58,
+          "top5": 0.84
+        },
+        "int8_k1": {
+          "top1": 0.49,
+          "top5": 0.77
+        },
+        "int8_k2": {
+          "top1": 0.57,
+          "top5": 0.75
+        },
+        "int8_k4": {
+          "top1": 0.53,
+          "top5": 0.82
+        },
+        "int8_full": {
+          "top1": 0.48,
+          "top5": 0.79
+        }
+      },
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    {
+      "workers": 15,
+      "valid": true,
+      "failed_layers": [],
+      "invalid_reason": null,
+      "timings_s": [
+        22.547,
+        18.9965,
+        20.6776
+      ],
+      "scan_timings_s": [
+        19.6571,
+        15.195,
+        16.1377
+      ],
+      "median_s": 20.6776,
+      "scan_median_s": 16.1377,
+      "scan_share": 0.7804,
+      "min_s": 18.9965,
+      "max_s": 22.547,
+      "peak_rss_mb_runs": [
+        3775.67,
+        3842.52,
+        3778.54
+      ],
+      "peak_rss_mb": 3842.52,
+      "speedup": 1.283,
+      "candidate_accuracies": {
+        "fp32": {
+          "top1": 0.58,
+          "top5": 0.84
+        },
+        "int8_k1": {
+          "top1": 0.49,
+          "top5": 0.77
+        },
+        "int8_k2": {
+          "top1": 0.57,
+          "top5": 0.75
+        },
+        "int8_k4": {
+          "top1": 0.53,
+          "top5": 0.82
+        },
+        "int8_full": {
+          "top1": 0.48,
+          "top5": 0.79
+        }
+      },
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    }
+  ],
+  "breakdown": {
+    "n_layers": 53,
+    "cache_build_s": 0.827,
+    "totals_s": {
+      "no_cache_quantize": 48.0654,
+      "calibration_derived": 45.3338,
+      "rewrite_with_cache": 2.7316,
+      "accuracy_test": 18.7355,
+      "todays_pattern_total": 66.801,
+      "calibrate_once_pattern_total": 22.2941
+    },
+    "mean_per_layer_s": {
+      "calibration_derived": 0.8554,
+      "rewrite_with_cache": 0.0515,
+      "accuracy_test": 0.3535
+    },
+    "share_of_per_layer_time": {
+      "calibration": 0.6786,
+      "rewrite": 0.0409,
+      "accuracy_test": 0.2805
+    }
+  },
+  "reference_comparison": {
+    "reference_path": "benchmarks/sensitivity-scan-before-real.json",
+    "reference_scan_w1_median_s": 82.5053,
+    "reference_job_w1_median_s": 90.6794,
+    "scan_rankings_vs_ref_w1": {
+      "1": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "2": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "4": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "8": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "15": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    },
+    "job_candidate_accs_vs_ref_w1": {
+      "1": {
+        "exact_match": true,
+        "diffs": {}
+      },
+      "2": {
+        "exact_match": true,
+        "diffs": {}
+      },
+      "4": {
+        "exact_match": true,
+        "diffs": {}
+      },
+      "8": {
+        "exact_match": true,
+        "diffs": {}
+      },
+      "15": {
+        "exact_match": true,
+        "diffs": {}
+      }
+    }
+  }
+}
