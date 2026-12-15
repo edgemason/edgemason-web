@@ -199,13 +199,15 @@ def test_t8_temp_files_cleaned_and_distinct_paths(toy_inputs, tmp_path: Path) ->
         workers=3,
     )
     assert list(tmp_path.glob("_sensitivity_tmp*.onnx")) == []
+    assert list(tmp_path.glob("_sensitivity_calibration.json")) == []
+    assert list(tmp_path.glob("*.json")) == []
     assert tmp_path_for(tmp_path, 0) != tmp_path_for(tmp_path, 1)
 
 
 def test_t9_resolve_scan_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.optimizer.sensitivity import resolve_scan_workers
 
-    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
     monkeypatch.delenv("EDGEMASON_SCAN_WORKERS", raising=False)
 
     assert resolve_scan_workers(None, 10) == 7

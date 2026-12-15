@@ -77,3 +77,5 @@ async def test_cancel_running_job_stops_before_next_candidate(
     assert by_recipe["fp32"]["status"] == "completed"
     assert by_recipe["int8_k1"]["failure_reason"] == "cancelled_by_user"
     assert by_recipe["int8_full"]["status"] == "pending"
+    work_dir = app_instance.state.settings.artifact_dir / str(job_id)
+    assert not (work_dir / "calibration_ranges.json").exists()
