@@ -16,7 +16,7 @@ import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 
 from app.config import get_settings
-from app.optimizer.dataset import ListCalibrationDataReader
+from app.optimizer.calibration import prepare_calibration_cache
 from app.optimizer.evaluate import measure_accuracy
 
 logger = logging.getLogger(__name__)
@@ -34,6 +34,7 @@ class ScanContext:
     baseline_acc: float
     work_dir: Path
     intra_op_threads: int
+    calibration_cache: Path
 
 
 ScoreFn = Callable[[ScanContext, int, str], float]
@@ -68,12 +69,11 @@ def tmp_path_for(work_dir: Path, index: int) -> Path:
 
 
 def score_layer(ctx: ScanContext, index: int, node_name: str) -> float:
-    """Quantize a single layer to int8 and return baseline_acc - quantized_acc."""
+    """Quantize a single layer to int8 using precomputed calibration ranges."""
     exclude = [n for n in ctx.all_names if n != node_name]
     tmp_in = ctx.work_dir / f"_sensitivity_in_{index}.onnx"
     tmp_inferred = ctx.work_dir / f"_sensitivity_in_{index}-inferred.onnx"
     tmp_out = tmp_path_for(ctx.work_dir, index)
-    reader = ListCalibrationDataReader(ctx.input_name, ctx.cal_tensors)
     try:
         try:
             os.symlink(ctx.model_path.resolve(), tmp_in)
@@ -82,11 +82,12 @@ def score_layer(ctx: ScanContext, index: int, node_name: str) -> float:
         quantize_static(
             model_input=str(tmp_in),
             model_output=str(tmp_out),
-            calibration_data_reader=reader,
+            calibration_data_reader=None,  # type: ignore[arg-type]
             quant_format=QuantFormat.QDQ,
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
             nodes_to_exclude=exclude,
+            calibration_cache_path=str(ctx.calibration_cache),
         )
         acc = measure_accuracy(
             tmp_out,
@@ -95,8 +96,6 @@ def score_layer(ctx: ScanContext, index: int, node_name: str) -> float:
             intra_op_threads=ctx.intra_op_threads,
         )
         return ctx.baseline_acc - acc
-    except Exception:
-        return 0.0
     finally:
         tmp_in.unlink(missing_ok=True)
         tmp_inferred.unlink(missing_ok=True)
@@ -107,7 +106,7 @@ def resolve_scan_workers(requested: int | None, n_layers: int) -> int:
     """Resolve effective worker process count, clamped to [1, max(1, n_layers)]."""
     if requested is None:
         configured = get_settings().scan_workers
-        val = configured if configured is not None else max(1, (os.cpu_count() or 1) - 1)
+        val = configured if configured is not None else max(1, (os.process_cpu_count() or 1) - 1)
     else:
         val = requested
     if val < 1:
@@ -123,6 +122,7 @@ def _score_sequential(
     ctx: ScanContext,
     score_fn: ScoreFn,
     results: dict[int, float],
+    failed_nodes: list[str],
 ) -> None:
     for idx in indices:
         node_name = nodes[idx][0]
@@ -135,6 +135,7 @@ def _score_sequential(
                 type(exc).__name__,
             )
             results[idx] = 0.0
+            failed_nodes.append(node_name)
 
 
 def _run_pool_attempt(
@@ -144,6 +145,7 @@ def _run_pool_attempt(
     score_fn: ScoreFn,
     max_workers: int,
     results: dict[int, float],
+    failed_nodes: list[str],
 ) -> bool:
     """Run scoring tasks in a spawn ProcessPoolExecutor; return True if pool broke."""
     mp_ctx = multiprocessing.get_context("spawn")
@@ -179,6 +181,7 @@ def _run_pool_attempt(
                         type(exc).__name__,
                     )
                     results[idx] = 0.0
+                    failed_nodes.append(node_name)
         except BaseException:
             for fut in future_to_idx:
                 fut.cancel()
@@ -199,6 +202,7 @@ def run_sensitivity_scan(
     workers: int | None = None,
     *,
     score_fn: ScoreFn | None = None,
+    calibration_cache: Path | None = None,
 ) -> list[dict]:
     """Score each quantizable layer's int8 sensitivity, optionally in a process pool.
 
@@ -211,7 +215,7 @@ def run_sensitivity_scan(
 
     w = resolve_scan_workers(workers, len(nodes))
     fn = score_fn or score_layer
-    cpu_count = os.cpu_count() or 1
+    cpu_count = os.process_cpu_count() or 1
     all_names = [name for name, _ in nodes]
     threads = 0 if w == 1 else max(1, cpu_count // w)
 
@@ -223,11 +227,21 @@ def run_sensitivity_scan(
         "in-process" if w == 1 else "spawn",
     )
 
+    own_cache = calibration_cache is None
+    cache_path = (
+        work_dir / "_sensitivity_calibration.json" if own_cache else calibration_cache
+    )
+    assert cache_path is not None
+
     results: dict[int, float] = {}
+    failed_nodes: list[str] = []
     used_retry = False
     used_fallback = False
 
     try:
+        if own_cache:
+            prepare_calibration_cache(model_path, cal_tensors, input_name, cache_path)
+
         all_indices = list(range(len(nodes)))
         if w == 1:
             ctx = ScanContext(
@@ -239,8 +253,9 @@ def run_sensitivity_scan(
                 baseline_acc=baseline_acc,
                 work_dir=work_dir,
                 intra_op_threads=0,
+                calibration_cache=cache_path,
             )
-            _score_sequential(all_indices, nodes, ctx, fn, results)
+            _score_sequential(all_indices, nodes, ctx, fn, results, failed_nodes)
         else:
             ctx = ScanContext(
                 model_path=model_path,
@@ -251,8 +266,9 @@ def run_sensitivity_scan(
                 baseline_acc=baseline_acc,
                 work_dir=work_dir,
                 intra_op_threads=threads,
+                calibration_cache=cache_path,
             )
-            broke = _run_pool_attempt(all_indices, nodes, ctx, fn, w, results)
+            broke = _run_pool_attempt(all_indices, nodes, ctx, fn, w, results, failed_nodes)
             missing = [i for i in all_indices if i not in results]
             if broke and missing:
                 used_retry = True
@@ -272,8 +288,9 @@ def run_sensitivity_scan(
                     baseline_acc=baseline_acc,
                     work_dir=work_dir,
                     intra_op_threads=threads2,
+                    calibration_cache=cache_path,
                 )
-                broke2 = _run_pool_attempt(missing, nodes, ctx2, fn, w2, results)
+                broke2 = _run_pool_attempt(missing, nodes, ctx2, fn, w2, results, failed_nodes)
                 still_missing = [i for i in missing if i not in results]
                 if broke2 and still_missing:
                     used_fallback = True
@@ -290,12 +307,17 @@ def run_sensitivity_scan(
                         baseline_acc=baseline_acc,
                         work_dir=work_dir,
                         intra_op_threads=0,
+                        calibration_cache=cache_path,
                     )
-                    _score_sequential(still_missing, nodes, ctx_seq, fn, results)
+                    _score_sequential(
+                        still_missing, nodes, ctx_seq, fn, results, failed_nodes
+                    )
     finally:
         for pattern in ("_sensitivity_tmp*.onnx", "_sensitivity_in_*.onnx"):
             for tmp_file in work_dir.glob(pattern):
                 tmp_file.unlink(missing_ok=True)
+        if own_cache:
+            cache_path.unlink(missing_ok=True)
 
     output = [
         {"node": name, "op_type": op_type, "sensitivity": results[i]}
@@ -303,9 +325,16 @@ def run_sensitivity_scan(
     ]
     output.sort(key=lambda r: (-r["sensitivity"], r["node"]))
 
+    if failed_nodes:
+        logger.warning(
+            "Sensitivity scan had %d failed layer(s): %s",
+            len(failed_nodes),
+            ", ".join(failed_nodes),
+        )
     logger.info(
-        "Finished sensitivity scan in %.3fs (retry=%s, fallback=%s)",
+        "Finished sensitivity scan in %.3fs (failed=%d, retry=%s, fallback=%s)",
         time.perf_counter() - t0,
+        len(failed_nodes),
         used_retry,
         used_fallback,
     )

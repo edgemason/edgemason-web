@@ -3,12 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sys
 from pathlib import Path
 
 from httpx import AsyncClient
 import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
-import onnxruntime.quantization.quantize as ort_quantize
 import pytest
 
 from app.optimizer.dataset import ListCalibrationDataReader, load_and_validate_dataset
@@ -47,6 +47,7 @@ def _initializer_bytes(model_path: Path) -> tuple[list[str], dict[str, bytes], l
 
 def _spy_calibrator(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls = [0]
+    ort_quantize = sys.modules["onnxruntime.quantization.quantize"]
     orig = ort_quantize.create_calibrator
 
     def _wrapped(*args, **kwargs):
@@ -406,7 +407,7 @@ async def test_t21_whole_job_calibrates_once_and_cleans_up(
     )
 
     detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
-    assert detail["status"] == "completed"
+    assert detail["status"] == "succeeded"
     assert calls[0] == 1
     work_dir = app_instance.state.settings.artifact_dir / str(job_id)
     assert not (work_dir / "calibration_ranges.json").exists()
