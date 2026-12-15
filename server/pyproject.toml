@@ -30,6 +30,7 @@ pythonpath = ["."]
 [dependency-groups]
 dev = [
     "httpx>=0.29.0",
+    "psutil>=7.2.2",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-postgresql>=11.0.0",

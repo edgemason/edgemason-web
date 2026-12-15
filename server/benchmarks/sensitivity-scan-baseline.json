@@ -1,0 +1,352 @@
+{
+  "label": "baseline",
+  "machine": {
+    "cpu_model": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "logical_cores": 16,
+    "total_ram_mb": 15679.4,
+    "python_version": "3.13.18",
+    "onnxruntime_version": "1.32.0",
+    "git_sha": "f8abeb18395acfb90cb83fb3095f3fb11678dca6",
+    "timestamp": "2026-12-15T12:22:11.187953+00:00"
+  },
+  "flags": {
+    "model": "../artifacts/2/input.onnx",
+    "samples": "../artifacts/2/_samples_cache/eval_tensors.npy",
+    "cal_count": 50,
+    "workers": [
+      1
+    ],
+    "repeats": 3,
+    "warmup": 1,
+    "mode": "both"
+  },
+  "caveats": [
+    "Pseudo-labels: fp32 model's own top-1 prediction per image (baseline_acc=1.0).",
+    "Job mode excludes DB writes, dataset unzip/decode, and Pi-side latency measurement."
+  ],
+  "scan": [
+    {
+      "workers": 1,
+      "timings_s": [
+        54.342,
+        56.0329,
+        58.2804
+      ],
+      "median_s": 56.0329,
+      "min_s": 54.342,
+      "max_s": 58.2804,
+      "peak_rss_mb_runs": [
+        334.53,
+        334.9,
+        334.89
+      ],
+      "peak_rss_mb": 334.9,
+      "speedup": 1.0,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      },
+      "ranking": [
+        {
+          "node": "/features/features.5/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.13
+        },
+        {
+          "node": "/features/features.1/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.10/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.4/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06999999999999995
+        },
+        {
+          "node": "/features/features.3/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06000000000000005
+        },
+        {
+          "node": "/features/features.5/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.06000000000000005
+        },
+        {
+          "node": "/features/features.0/features.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.1/conv/conv.1/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.12/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.2/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.4/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.050000000000000044
+        },
+        {
+          "node": "/features/features.13/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.040000000000000036
+        },
+        {
+          "node": "/features/features.2/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.040000000000000036
+        },
+        {
+          "node": "/features/features.10/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.10/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.14/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.16/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.2/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.6/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.8/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.8/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.9/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.9/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.030000000000000027
+        },
+        {
+          "node": "/features/features.11/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.12/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.15/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.15/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.16/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.17/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.3/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.4/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.5/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.7/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.7/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.020000000000000018
+        },
+        {
+          "node": "/features/features.11/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.11/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.12/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.13/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.14/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.15/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.16/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.17/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.18/features.18.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.6/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.6/conv/conv.1/conv.1.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.7/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.8/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/features/features.9/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.010000000000000009
+        },
+        {
+          "node": "/classifier/classifier.1/Gemm",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.13/conv/conv.2/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "/features/features.3/conv/conv.0/conv.0.0/Conv",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        }
+      ]
+    }
+  ],
+  "job": [
+    {
+      "workers": 1,
+      "timings_s": [
+        65.0651,
+        67.6659,
+        67.5449
+      ],
+      "scan_timings_s": [
+        59.7705,
+        62.5159,
+        62.3634
+      ],
+      "median_s": 67.5449,
+      "scan_median_s": 62.3634,
+      "scan_share": 0.9233,
+      "min_s": 65.0651,
+      "max_s": 67.6659,
+      "peak_rss_mb_runs": [
+        335.76,
+        335.52,
+        338.28
+      ],
+      "peak_rss_mb": 338.28,
+      "speedup": 1.0,
+      "ranking_equality": {
+        "identical": true,
+        "position_diffs": 0,
+        "max_abs_sensitivity_diff": 0.0
+      }
+    }
+  ],
+  "baseline_comparison": null
+}
