@@ -10,11 +10,18 @@ def measure_top1_top5(
     onnx_path: Path,
     eval_samples: list[tuple[np.ndarray, int]],
     input_name: str,
+    intra_op_threads: int = 0,
 ) -> tuple[float, float | None]:
     """Top-5 is None when the model has too few classes for it to mean anything."""
     if not eval_samples:
         return 0.0, None
-    sess = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+    sess_options = ort.SessionOptions()
+    sess_options.intra_op_num_threads = intra_op_threads
+    sess = ort.InferenceSession(
+        str(onnx_path),
+        sess_options=sess_options,
+        providers=["CPUExecutionProvider"],
+    )
     correct_top1 = 0
     correct_top5 = 0
     num_classes = 0
@@ -39,5 +46,11 @@ def measure_accuracy(
     onnx_path: Path,
     eval_samples: list[tuple[np.ndarray, int]],
     input_name: str,
+    intra_op_threads: int = 0,
 ) -> float:
-    return measure_top1_top5(onnx_path, eval_samples, input_name)[0]
+    return measure_top1_top5(
+        onnx_path,
+        eval_samples,
+        input_name,
+        intra_op_threads=intra_op_threads,
+    )[0]

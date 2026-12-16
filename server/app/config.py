@@ -1,8 +1,11 @@
 from dataclasses import dataclass, field
+import logging
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVER_ROOT = Path(__file__).resolve().parents[1]
@@ -38,6 +41,7 @@ class Settings:
     clerk_publishable_key: str = ""
     clerk_frontend_api: str = ""
     clerk_authorized_parties: list[str] | None = None
+    scan_workers: int | None = None
 
     def __str__(self) -> str:
         return (
@@ -57,6 +61,23 @@ def _resolve_artifact_dir(raw: str | None) -> Path:
     return p
 
 
+def _parse_scan_workers(raw: str | None) -> int | None:
+    if raw is None:
+        return None
+    stripped = raw.strip()
+    if not stripped:
+        return None
+    try:
+        val = int(stripped)
+    except ValueError:
+        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r; falling back to default", raw)
+        return None
+    if val < 1:
+        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r (< 1); falling back to default", raw)
+        return None
+    return val
+
+
 def get_settings() -> Settings:
     return Settings(
         database_url=os.environ.get(
@@ -70,4 +91,5 @@ def get_settings() -> Settings:
         clerk_publishable_key=os.environ.get("CLERK_PUBLISHABLE_KEY", "").strip(),
         clerk_frontend_api=os.environ.get("CLERK_FRONTEND_API", "").strip().rstrip("/"),
         clerk_authorized_parties=_parse_csv(os.environ.get("CLERK_AUTHORIZED_PARTIES")),
+        scan_workers=_parse_scan_workers(os.environ.get("EDGEMASON_SCAN_WORKERS")),
     )

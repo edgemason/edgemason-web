@@ -7,6 +7,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import Job, JobCandidate, Report
+from app.optimizer.calibration import prepare_calibration_cache
 from app.optimizer.dataset import (
     DatasetCalibrationError,
     DatasetEvalError,
@@ -168,93 +169,49 @@ async def run_job(
         work_dir = artifact_dir / str(job_id)
         work_dir.mkdir(parents=True, exist_ok=True)
         await asyncio.to_thread(save_samples_cache, work_dir, prepared.eval_samples)
-        sensitivity = await asyncio.to_thread(
-            run_sensitivity_scan,
-            model_path,
-            prepared.cal_tensors,
-            prepared.eval_samples,
-            prepared.input_name,
-            baseline_acc,
-            work_dir,
-        )
-
-        async with session_maker() as db:
-            job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-            job.sensitivity_json = sensitivity
-            job.progress_current = 3
-            job.progress_label = "gating candidates"
-            await db.commit()
-
-        unquantizable_op = await asyncio.to_thread(check_unquantizable_op, model_path)
-        input_size_bytes = model_path.stat().st_size if model_path.exists() else None
-
-        # 3 & 4. Gate and execute candidates in EXECUTION_ORDER
-        for idx, recipe in enumerate(EXECUTION_ORDER):
-            if await _is_cancelled(session_maker, job_id):
-                await _handle_cancellation(session_maker, job_id, recipe)
-                return
-
-            pre_skip = gate_candidate(
-                recipe=recipe,
-                artifact_size_bytes=input_size_bytes if recipe == "fp32" else None,
-                ram_available_mb=ram_available_mb,
-                unquantizable_op=unquantizable_op,
+        cache_path = work_dir / "calibration_ranges.json"
+        try:
+            await asyncio.to_thread(
+                prepare_calibration_cache,
+                model_path,
+                prepared.cal_tensors,
+                prepared.input_name,
+                cache_path,
             )
-            if pre_skip is not None:
-                async with session_maker() as db:
-                    cand = (
-                        await db.execute(
-                            select(JobCandidate).where(
-                                JobCandidate.job_id == job_id,
-                                JobCandidate.recipe == recipe,
-                            )
-                        )
-                    ).scalar_one()
-                    cand.status = "skipped"
-                    cand.skip_reason = pre_skip
-                    cand.finished_at = datetime.now(UTC)
-                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                    job.progress_current = 3 + idx + 1
-                    await db.commit()
-                continue
+            sensitivity = await asyncio.to_thread(
+                run_sensitivity_scan,
+                model_path,
+                prepared.cal_tensors,
+                prepared.eval_samples,
+                prepared.input_name,
+                baseline_acc,
+                work_dir,
+                calibration_cache=cache_path,
+            )
 
             async with session_maker() as db:
-                cand = (
-                    await db.execute(
-                        select(JobCandidate).where(
-                            JobCandidate.job_id == job_id,
-                            JobCandidate.recipe == recipe,
-                        )
-                    )
-                ).scalar_one()
-                cand.status = "running"
                 job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                job.progress_label = f"building and measuring {recipe}"
+                job.sensitivity_json = sensitivity
+                job.progress_current = 3
+                job.progress_label = "gating candidates"
                 await db.commit()
 
-            if await _is_cancelled(session_maker, job_id):
-                await _handle_cancellation(session_maker, job_id, recipe)
-                return
+            unquantizable_op = await asyncio.to_thread(check_unquantizable_op, model_path)
+            input_size_bytes = model_path.stat().st_size if model_path.exists() else None
 
-            out_path = job_artifact_path(artifact_dir, job_id, f"{recipe}.onnx")
-            try:
-                await asyncio.to_thread(
-                    build_candidate,
-                    recipe,
-                    model_path,
-                    out_path,
-                    prepared.cal_tensors,
-                    prepared.input_name,
-                    sensitivity,
-                )
-                post_skip = gate_candidate(
+            # 3 & 4. Gate and execute candidates in EXECUTION_ORDER
+            for idx, recipe in enumerate(EXECUTION_ORDER):
+                if await _is_cancelled(session_maker, job_id):
+                    await _handle_cancellation(session_maker, job_id, recipe)
+                    return
+
+                pre_skip = gate_candidate(
                     recipe=recipe,
-                    artifact_size_bytes=out_path.stat().st_size,
+                    artifact_size_bytes=input_size_bytes if recipe == "fp32" else None,
                     ram_available_mb=ram_available_mb,
-                    unquantizable_op=None,
+                    unquantizable_op=unquantizable_op,
                 )
-                if post_skip is not None:
-                    safe_unlink(out_path)
+                if pre_skip is not None:
                     async with session_maker() as db:
                         cand = (
                             await db.execute(
@@ -265,63 +222,120 @@ async def run_job(
                             )
                         ).scalar_one()
                         cand.status = "skipped"
-                        cand.skip_reason = post_skip
+                        cand.skip_reason = pre_skip
                         cand.finished_at = datetime.now(UTC)
                         job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
                         job.progress_current = 3 + idx + 1
                         await db.commit()
                     continue
 
-                if recipe == "fp32":
-                    acc, top5 = baseline_acc, baseline_top5
-                else:
-                    acc, top5 = await asyncio.to_thread(
-                        measure_top1_top5, out_path, prepared.eval_samples, prepared.input_name
-                    )
-                acc_drop = baseline_acc - acc
+                async with session_maker() as db:
+                    cand = (
+                        await db.execute(
+                            select(JobCandidate).where(
+                                JobCandidate.job_id == job_id,
+                                JobCandidate.recipe == recipe,
+                            )
+                        )
+                    ).scalar_one()
+                    cand.status = "running"
+                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+                    job.progress_label = f"building and measuring {recipe}"
+                    await db.commit()
 
                 if await _is_cancelled(session_maker, job_id):
                     await _handle_cancellation(session_maker, job_id, recipe)
                     return
 
-                async with session_maker() as db:
-                    cand = (
-                        await db.execute(
-                            select(JobCandidate).where(
-                                JobCandidate.job_id == job_id,
-                                JobCandidate.recipe == recipe,
-                            )
-                        )
-                    ).scalar_one()
-                    cand.artifact_path = str(out_path)
-                    cand.accuracy = acc
-                    cand.accuracy_top5 = top5
-                    cand.accuracy_drop = acc_drop
-                    if await_device:
-                        cand.status = "pending"
+                out_path = job_artifact_path(artifact_dir, job_id, f"{recipe}.onnx")
+                try:
+                    await asyncio.to_thread(
+                        build_candidate,
+                        recipe,
+                        model_path,
+                        out_path,
+                        prepared.cal_tensors,
+                        prepared.input_name,
+                        sensitivity,
+                        calibration_cache=cache_path,
+                    )
+                    post_skip = gate_candidate(
+                        recipe=recipe,
+                        artifact_size_bytes=out_path.stat().st_size,
+                        ram_available_mb=ram_available_mb,
+                        unquantizable_op=None,
+                    )
+                    if post_skip is not None:
+                        safe_unlink(out_path)
+                        async with session_maker() as db:
+                            cand = (
+                                await db.execute(
+                                    select(JobCandidate).where(
+                                        JobCandidate.job_id == job_id,
+                                        JobCandidate.recipe == recipe,
+                                    )
+                                )
+                            ).scalar_one()
+                            cand.status = "skipped"
+                            cand.skip_reason = post_skip
+                            cand.finished_at = datetime.now(UTC)
+                            job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+                            job.progress_current = 3 + idx + 1
+                            await db.commit()
+                        continue
+
+                    if recipe == "fp32":
+                        acc, top5 = baseline_acc, baseline_top5
                     else:
-                        cand.status = "completed"
-                        cand.finished_at = datetime.now(UTC)
-                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                    job.progress_current = 3 + idx + 1
-                    await db.commit()
-            except Exception as exc:
-                safe_unlink(out_path)
-                async with session_maker() as db:
-                    cand = (
-                        await db.execute(
-                            select(JobCandidate).where(
-                                JobCandidate.job_id == job_id,
-                                JobCandidate.recipe == recipe,
-                            )
+                        acc, top5 = await asyncio.to_thread(
+                            measure_top1_top5, out_path, prepared.eval_samples, prepared.input_name
                         )
-                    ).scalar_one()
-                    cand.status = "failed"
-                    cand.failure_reason = str(exc)
-                    cand.finished_at = datetime.now(UTC)
-                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                    job.progress_current = 3 + idx + 1
-                    await db.commit()
+                    acc_drop = baseline_acc - acc
+
+                    if await _is_cancelled(session_maker, job_id):
+                        await _handle_cancellation(session_maker, job_id, recipe)
+                        return
+
+                    async with session_maker() as db:
+                        cand = (
+                            await db.execute(
+                                select(JobCandidate).where(
+                                    JobCandidate.job_id == job_id,
+                                    JobCandidate.recipe == recipe,
+                                )
+                            )
+                        ).scalar_one()
+                        cand.artifact_path = str(out_path)
+                        cand.accuracy = acc
+                        cand.accuracy_top5 = top5
+                        cand.accuracy_drop = acc_drop
+                        if await_device:
+                            cand.status = "pending"
+                        else:
+                            cand.status = "completed"
+                            cand.finished_at = datetime.now(UTC)
+                        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+                        job.progress_current = 3 + idx + 1
+                        await db.commit()
+                except Exception as exc:
+                    safe_unlink(out_path)
+                    async with session_maker() as db:
+                        cand = (
+                            await db.execute(
+                                select(JobCandidate).where(
+                                    JobCandidate.job_id == job_id,
+                                    JobCandidate.recipe == recipe,
+                                )
+                            )
+                        ).scalar_one()
+                        cand.status = "failed"
+                        cand.failure_reason = str(exc)
+                        cand.finished_at = datetime.now(UTC)
+                        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+                        job.progress_current = 3 + idx + 1
+                        await db.commit()
+        finally:
+            safe_unlink(cache_path)
 
         # 5. Terminal status (or wait for device measurement)
         async with session_maker() as db:

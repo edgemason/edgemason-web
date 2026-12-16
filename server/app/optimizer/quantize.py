@@ -34,6 +34,7 @@ def build_candidate(
     cal_tensors: list[np.ndarray],
     input_name: str,
     sensitivity_rankings: list[dict],
+    calibration_cache: Path | None = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if recipe == "fp32":
@@ -46,13 +47,25 @@ def build_candidate(
 
     k = k_map[recipe]
     exclude = [r["node"] for r in sensitivity_rankings[:k]]
-    reader = ListCalibrationDataReader(input_name, cal_tensors)
-    quantize_static(
-        model_input=str(input_model_path),
-        model_output=str(output_path),
-        calibration_data_reader=reader,
-        quant_format=QuantFormat.QDQ,
-        activation_type=QuantType.QInt8,
-        weight_type=QuantType.QInt8,
-        nodes_to_exclude=exclude,
-    )
+    if calibration_cache is not None:
+        quantize_static(
+            model_input=str(input_model_path),
+            model_output=str(output_path),
+            calibration_data_reader=None,  # type: ignore[arg-type]  # don't measure again
+            quant_format=QuantFormat.QDQ,
+            activation_type=QuantType.QInt8,
+            weight_type=QuantType.QInt8,
+            nodes_to_exclude=exclude,
+            calibration_cache_path=str(calibration_cache),  # read saved ranges
+        )
+    else:
+        reader = ListCalibrationDataReader(input_name, cal_tensors)
+        quantize_static(
+            model_input=str(input_model_path),
+            model_output=str(output_path),
+            calibration_data_reader=reader,  # measure now (old/fallback path)
+            quant_format=QuantFormat.QDQ,
+            activation_type=QuantType.QInt8,
+            weight_type=QuantType.QInt8,
+            nodes_to_exclude=exclude,
+        )
