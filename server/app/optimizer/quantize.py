@@ -51,19 +51,19 @@ def build_candidate(
         quantize_static(
             model_input=str(input_model_path),
             model_output=str(output_path),
-            calibration_data_reader=None,  # type: ignore[arg-type]
+            calibration_data_reader=None,  # type: ignore[arg-type]  # don't measure again
             quant_format=QuantFormat.QDQ,
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
             nodes_to_exclude=exclude,
-            calibration_cache_path=str(calibration_cache),
+            calibration_cache_path=str(calibration_cache),  # read saved ranges
         )
     else:
         reader = ListCalibrationDataReader(input_name, cal_tensors)
         quantize_static(
             model_input=str(input_model_path),
             model_output=str(output_path),
-            calibration_data_reader=reader,
+            calibration_data_reader=reader,  # measure now (old/fallback path)
             quant_format=QuantFormat.QDQ,
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
