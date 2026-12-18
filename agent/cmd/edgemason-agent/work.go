@@ -215,6 +215,14 @@ func runWorkLoop(ctx context.Context, stdout, stderr io.Writer, deps workDeps) i
 			continue
 		}
 
+		if resp.StatusCode == http.StatusTooManyRequests {
+			wait := max(backoff, retryAfter(resp))
+			fmt.Fprintf(stderr, "work poll rate limited; retrying in %s\n", wait)
+			deps.sleep(wait)
+			backoff = min(backoff*2, 60*time.Second)
+			continue
+		}
+
 		if resp.StatusCode >= 500 || resp.StatusCode != http.StatusOK {
 			fmt.Fprintf(stderr, "work poll returned %d; retrying in %s\n", resp.StatusCode, backoff)
 			deps.sleep(backoff)
@@ -394,6 +402,18 @@ func postMeasurementWithRetry(
 			resp.Body.Close()
 			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 				return nil
+			}
+			if resp.StatusCode == http.StatusTooManyRequests {
+				wait := retryAfter(resp)
+				if wait <= 0 {
+					wait = 5 * time.Second
+				}
+				lastErr = fmt.Errorf("server returned 429")
+				if attempt < 2 {
+					deps.sleep(wait)
+					backoff *= 2
+				}
+				continue
 			}
 			if resp.StatusCode >= 400 && resp.StatusCode < 500 {
 				return fmt.Errorf("server rejected measurement (%d): %s", resp.StatusCode, strings.TrimSpace(string(respBody)))

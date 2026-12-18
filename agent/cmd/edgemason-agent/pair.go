@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,34 @@ type problemResponse struct {
 	ErrorDescription string `json:"error_description"`
 }
 
+func retryAfter(resp *http.Response) time.Duration {
+	if resp == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(resp.Header.Get("Retry-After"))
+	if raw == "" {
+		return 0
+	}
+	var d time.Duration
+	if secs, err := strconv.Atoi(raw); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		d = time.Duration(secs) * time.Second
+	} else if t, err := http.ParseTime(raw); err == nil {
+		d = time.Until(t)
+		if d <= 0 {
+			return 0
+		}
+	} else {
+		return 0
+	}
+	if d > time.Hour {
+		return time.Hour
+	}
+	return d
+}
+
 func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error) {
 	flags := flag.NewFlagSet("pair", flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -66,31 +95,46 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 		return 2, &usageError{msg: "--server is required"}
 	}
 
-	req, err := http.NewRequest(http.MethodPost, serverURL+"/api/v1/device/code", nil)
-	if err != nil {
-		fmt.Fprintf(stderr, "pair failed: %v\n", err)
-		return 1, nil
-	}
-	resp, err := deps.httpClient.Do(req)
-	if err != nil {
-		fmt.Fprintf(stderr, "pair failed: %v\n", err)
-		return 1, nil
-	}
-	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if err != nil {
-		fmt.Fprintf(stderr, "pair failed: %v\n", err)
-		return 1, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		fmt.Fprintf(stderr, "pair failed: server returned %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
-		return 1, nil
-	}
-
 	var dc deviceCodeResponse
-	if err := json.Unmarshal(body, &dc); err != nil {
-		fmt.Fprintf(stderr, "ERR_INTERNAL: invalid device/code response: %v\n", err)
-		return 2, nil
+	for attempt := 0; ; attempt++ {
+		req, err := http.NewRequest(http.MethodPost, serverURL+"/api/v1/device/code", nil)
+		if err != nil {
+			fmt.Fprintf(stderr, "pair failed: %v\n", err)
+			return 1, nil
+		}
+		resp, err := deps.httpClient.Do(req)
+		if err != nil {
+			fmt.Fprintf(stderr, "pair failed: %v\n", err)
+			return 1, nil
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			fmt.Fprintf(stderr, "pair failed: %v\n", err)
+			return 1, nil
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			if attempt >= 3 {
+				fmt.Fprintln(stderr, "pair failed: rate limited by server; too many retries")
+				return 1, nil
+			}
+			wait := retryAfter(resp)
+			if wait <= 0 {
+				wait = 60 * time.Second
+			}
+			fmt.Fprintf(stderr, "rate limited by server, retrying in %ds\n", int(wait.Seconds()))
+			deps.sleep(wait)
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			fmt.Fprintf(stderr, "pair failed: server returned %d: %s\n", resp.StatusCode, strings.TrimSpace(string(body)))
+			return 1, nil
+		}
+		if err := json.Unmarshal(body, &dc); err != nil {
+			fmt.Fprintf(stderr, "ERR_INTERNAL: invalid device/code response: %v\n", err)
+			return 2, nil
+		}
+		break
 	}
 
 	fmt.Fprintf(stderr, "Visit %s\nEnter code: %s\n", dc.VerificationURI, dc.UserCode)
@@ -104,13 +148,15 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 		ttl = 600 * time.Second
 	}
 	deadline := deps.now().Add(ttl)
+	nextWait := interval
 
 	for {
 		if deps.now().After(deadline) {
 			fmt.Fprintln(stderr, "pairing code expired")
 			return 1, nil
 		}
-		deps.sleep(interval)
+		deps.sleep(nextWait)
+		nextWait = interval
 		if deps.now().After(deadline) {
 			fmt.Fprintln(stderr, "pairing code expired")
 			return 1, nil
@@ -165,11 +211,18 @@ func runPair(args []string, stdout, stderr io.Writer, deps pairDeps) (int, error
 
 		var prob problemResponse
 		_ = json.Unmarshal(tBody, &prob)
+		if tResp.StatusCode == http.StatusTooManyRequests && prob.Error == "" {
+			prob.Error = "slow_down"
+		}
 		switch prob.Error {
 		case "authorization_pending":
 			continue
 		case "slow_down":
 			interval *= 2
+			nextWait = interval
+			if ra := retryAfter(tResp); ra > nextWait {
+				nextWait = ra
+			}
 			continue
 		case "expired_token":
 			fmt.Fprintln(stderr, "pairing code expired")
