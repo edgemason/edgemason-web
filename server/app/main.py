@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler
+from app.ratelimit import InMemorySlidingWindow
 from app.routes import devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
 from app.worker import run_worker_loop
@@ -41,6 +42,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             await engine.dispose()
 
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
+    app.state.settings = cfg
+    app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):

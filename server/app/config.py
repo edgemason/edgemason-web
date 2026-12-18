@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from ipaddress import IPv4Network, IPv6Network, ip_network
 import logging
 import os
 from pathlib import Path
@@ -42,6 +43,18 @@ class Settings:
     clerk_frontend_api: str = ""
     clerk_authorized_parties: list[str] | None = None
     scan_workers: int | None = None
+    rate_limit_enabled: bool = True
+    trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
+    rl_max_keys: int = 100_000
+    rl_device_code_per_hour: int = 10
+    rl_device_token_per_min: int = 60
+    rl_pair_failed_per_min: int = 5
+    rl_pair_failed_global_per_min: int = 100
+    rl_work_per_min: int = 6
+    rl_uploads_per_day: int = 15
+    quota_unused_uploads: int = 2
+    quota_active_jobs: int = 2
+    quota_jobs_per_day: int = 15
 
     def __str__(self) -> str:
         return (
@@ -78,6 +91,47 @@ def _parse_scan_workers(raw: str | None) -> int | None:
     return val
 
 
+def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val in ("true", "1", "yes"):
+        return True
+    if val in ("false", "0", "no"):
+        return False
+    logger.warning("Invalid %s=%r; falling back to %s", name, raw, default)
+    return default
+
+
+def _parse_pos_int(name: str, raw: str | None, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = int(raw.strip())
+    except ValueError:
+        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
+        return default
+    if val < 1:
+        logger.warning("Invalid %s=%r (< 1); falling back to %d", name, raw, default)
+        return default
+    return val
+
+
+def _parse_trusted_proxies(raw: str | None) -> tuple[IPv4Network | IPv6Network, ...]:
+    if not raw or not raw.strip():
+        return ()
+    nets: list[IPv4Network | IPv6Network] = []
+    for part in raw.split(","):
+        item = part.strip()
+        if not item:
+            continue
+        try:
+            nets.append(ip_network(item, strict=False))
+        except ValueError:
+            logger.warning("Invalid EDGEMASON_TRUSTED_PROXIES entry %r; ignoring", item)
+    return tuple(nets)
+
+
 def get_settings() -> Settings:
     return Settings(
         database_url=os.environ.get(
@@ -92,4 +146,36 @@ def get_settings() -> Settings:
         clerk_frontend_api=os.environ.get("CLERK_FRONTEND_API", "").strip().rstrip("/"),
         clerk_authorized_parties=_parse_csv(os.environ.get("CLERK_AUTHORIZED_PARTIES")),
         scan_workers=_parse_scan_workers(os.environ.get("EDGEMASON_SCAN_WORKERS")),
+        rate_limit_enabled=_parse_bool(
+            "EDGEMASON_RATE_LIMIT_ENABLED", os.environ.get("EDGEMASON_RATE_LIMIT_ENABLED"), True
+        ),
+        trusted_proxies=_parse_trusted_proxies(os.environ.get("EDGEMASON_TRUSTED_PROXIES")),
+        rl_max_keys=_parse_pos_int("EDGEMASON_RL_MAX_KEYS", os.environ.get("EDGEMASON_RL_MAX_KEYS"), 100_000),
+        rl_device_code_per_hour=_parse_pos_int(
+            "EDGEMASON_RL_DEVICE_CODE_PER_HOUR", os.environ.get("EDGEMASON_RL_DEVICE_CODE_PER_HOUR"), 10
+        ),
+        rl_device_token_per_min=_parse_pos_int(
+            "EDGEMASON_RL_DEVICE_TOKEN_PER_MIN", os.environ.get("EDGEMASON_RL_DEVICE_TOKEN_PER_MIN"), 60
+        ),
+        rl_pair_failed_per_min=_parse_pos_int(
+            "EDGEMASON_RL_PAIR_FAILED_PER_MIN", os.environ.get("EDGEMASON_RL_PAIR_FAILED_PER_MIN"), 5
+        ),
+        rl_pair_failed_global_per_min=_parse_pos_int(
+            "EDGEMASON_RL_PAIR_FAILED_GLOBAL_PER_MIN",
+            os.environ.get("EDGEMASON_RL_PAIR_FAILED_GLOBAL_PER_MIN"),
+            100,
+        ),
+        rl_work_per_min=_parse_pos_int("EDGEMASON_RL_WORK_PER_MIN", os.environ.get("EDGEMASON_RL_WORK_PER_MIN"), 6),
+        rl_uploads_per_day=_parse_pos_int(
+            "EDGEMASON_RL_UPLOADS_PER_DAY", os.environ.get("EDGEMASON_RL_UPLOADS_PER_DAY"), 15
+        ),
+        quota_unused_uploads=_parse_pos_int(
+            "EDGEMASON_QUOTA_UNUSED_UPLOADS", os.environ.get("EDGEMASON_QUOTA_UNUSED_UPLOADS"), 2
+        ),
+        quota_active_jobs=_parse_pos_int(
+            "EDGEMASON_QUOTA_ACTIVE_JOBS", os.environ.get("EDGEMASON_QUOTA_ACTIVE_JOBS"), 2
+        ),
+        quota_jobs_per_day=_parse_pos_int(
+            "EDGEMASON_QUOTA_JOBS_PER_DAY", os.environ.get("EDGEMASON_QUOTA_JOBS_PER_DAY"), 15
+        ),
     )
