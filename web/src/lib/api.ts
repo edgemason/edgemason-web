@@ -12,23 +12,42 @@ import type {
 export class ApiError extends Error {
   status: number;
   code: string;
+  retryAfter?: number;
 
-  constructor(status: number, code: string, message: string) {
+  constructor(status: number, code: string, message: string, retryAfter?: number) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryAfter = retryAfter;
   }
 }
 
+function formatRetryWait(seconds: number): string {
+  if (seconds >= 60) {
+    const mins = Math.ceil(seconds / 60);
+    return `${mins} ${mins === 1 ? "minute" : "minutes"}`;
+  }
+  return `${seconds} ${seconds === 1 ? "second" : "seconds"}`;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
+  const rawRetry = res.headers.get("Retry-After");
+  const parsedRetry = rawRetry ? Number.parseInt(rawRetry, 10) : Number.NaN;
+  const retryAfter = Number.isFinite(parsedRetry) && parsedRetry > 0 ? parsedRetry : undefined;
+
+  let code = `http_${res.status}`;
+  let msg = `Request failed (${res.status})`;
   try {
     const body = (await res.json()) as ApiProblemError;
-    const code = body.error || body.detail || `http_${res.status}`;
-    const msg = body.error_description || body.detail || body.error || `Request failed (${res.status})`;
-    return new ApiError(res.status, code, msg);
+    code = body.error || body.detail || code;
+    msg = body.error_description || body.detail || body.error || msg;
   } catch {
-    return new ApiError(res.status, `http_${res.status}`, `Request failed (${res.status})`);
+    // Keep fallback code/message.
   }
+  if (res.status === 429 && retryAfter !== undefined) {
+    msg = `${msg} Try again in ${formatRetryWait(retryAfter)}.`;
+  }
+  return new ApiError(res.status, code, msg, retryAfter);
 }
 
 // The backend reads Clerk's session cookie directly; it isn't sent as a bearer token.
@@ -78,10 +97,14 @@ export async function apiGet<T>(path: string): Promise<T> {
   return handleResponse<T>(res);
 }
 
-export async function apiPostJson<T>(path: string, body: unknown): Promise<T> {
+export async function apiPostJson<T>(
+  path: string,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
   const res = await fetchWithAuthRetry(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify(body),
   });
   return handleResponse<T>(res);
@@ -113,16 +136,23 @@ export function getJobDetail(jobId: number): Promise<JobDetail> {
   return apiGet<JobDetail>(`/api/v1/jobs/${jobId}`);
 }
 
-export function createJob(payload: {
-  device_id: number;
-  model_upload_id: string;
-  dataset_upload_id: string;
-  limit_latency_ms: number;
-  limit_memory_mb: number;
-  limit_accuracy_drop: number;
-  preprocess_mode: PreprocessMode;
-}): Promise<{ job_id: number; status: string }> {
-  return apiPostJson<{ job_id: number; status: string }>("/api/v1/jobs", payload);
+export function createJob(
+  payload: {
+    device_id: number;
+    model_upload_id: string;
+    dataset_upload_id: string;
+    limit_latency_ms: number;
+    limit_memory_mb: number;
+    limit_accuracy_drop: number;
+    preprocess_mode: PreprocessMode;
+  },
+  idempotencyKey?: string,
+): Promise<{ job_id: number; status: string }> {
+  return apiPostJson<{ job_id: number; status: string }>(
+    "/api/v1/jobs",
+    payload,
+    idempotencyKey ? { "Idempotency-Key": idempotencyKey } : undefined,
+  );
 }
 
 export function pairDevice(userCode: string): Promise<{ paired: boolean }> {

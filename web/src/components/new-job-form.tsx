@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Blankslate } from "@/components/blankslate";
 import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
@@ -124,7 +124,12 @@ export function NewJobForm() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [modelName, setModelName] = useState("");
   const [datasetName, setDatasetName] = useState("");
+  const idempotencyKeyRef = useRef<string | null>(null);
   const authReady = useAuthReady();
+
+  useEffect(() => {
+    idempotencyKeyRef.current = null;
+  }, [deviceId, preprocessMode, limitLatencyMs, limitMemoryMb, limitAccuracyDropPct, modelName, datasetName]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -218,15 +223,21 @@ export function NewJobForm() {
 
       setStatusText("Creating measurement job…");
       try {
-        const created = await createJob({
-          device_id: Number(deviceId),
-          model_upload_id: modelUploadId,
-          dataset_upload_id: datasetUploadId,
-          limit_latency_ms: latencyNum,
-          limit_memory_mb: memoryNum,
-          limit_accuracy_drop: accDropFrac,
-          preprocess_mode: preprocessMode,
-        });
+        if (!idempotencyKeyRef.current) {
+          idempotencyKeyRef.current = crypto.randomUUID();
+        }
+        const created = await createJob(
+          {
+            device_id: Number(deviceId),
+            model_upload_id: modelUploadId,
+            dataset_upload_id: datasetUploadId,
+            limit_latency_ms: latencyNum,
+            limit_memory_mb: memoryNum,
+            limit_accuracy_drop: accDropFrac,
+            preprocess_mode: preprocessMode,
+          },
+          idempotencyKeyRef.current,
+        );
         router.push(`/jobs/${created.job_id}`);
       } catch (err) {
         if (err instanceof ApiError && err.code === "invalid_preprocess_mode") {
