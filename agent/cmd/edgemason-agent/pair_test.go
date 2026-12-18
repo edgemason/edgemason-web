@@ -187,3 +187,141 @@ func TestPairMissingServerPrintsUsage(t *testing.T) {
 		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
 	}
 }
+
+func TestA1DeviceCode429RetryAfter(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var codeCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/device/code":
+			if codeCalls.Add(1) == 1 {
+				w.Header().Set("Retry-After", "2")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user_code":        "ABCD-1234",
+				"device_code":      "devcode-secret-12345678901234567890",
+				"verification_uri": "http://localhost:8000/pair",
+				"interval":         1,
+				"expires_in":       60,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/device/token":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_token": "tk_test_token_123456789012345678901234",
+				"device_id":    42,
+				"token_type":   "Bearer",
+			})
+		}
+	}))
+	defer srv.Close()
+
+	var sleeps []time.Duration
+	now := time.Unix(1000, 0)
+	deps := pairDeps{
+		httpClient: srv.Client(),
+		sleep: func(d time.Duration) {
+			sleeps = append(sleeps, d)
+			now = now.Add(d)
+		},
+		now: func() time.Time { return now },
+	}
+	var out, errOut bytes.Buffer
+	code, err := runPair([]string{"--server", srv.URL}, &out, &errOut, deps)
+	if err != nil || code != 0 {
+		t.Fatalf("expected pair success, got code=%d err=%v stderr=%s", code, err, errOut.String())
+	}
+	if len(sleeps) < 1 || sleeps[0] != 2*time.Second {
+		t.Fatalf("expected first sleep to be 2s for Retry-After, got %v", sleeps)
+	}
+}
+
+func TestA2DeviceCode429ExhaustsRetries(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var codeCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		codeCalls.Add(1)
+		w.Header().Set("Retry-After", "1")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	var sleeps []time.Duration
+	deps := pairDeps{
+		httpClient: srv.Client(),
+		sleep:      func(d time.Duration) { sleeps = append(sleeps, d) },
+		now:        time.Now,
+	}
+	var out, errOut bytes.Buffer
+	code, _ := runPair([]string{"--server", srv.URL}, &out, &errOut, deps)
+	if code == 0 {
+		t.Fatalf("expected non-zero exit after 429 retries exhausted")
+	}
+	if codeCalls.Load() != 4 {
+		t.Fatalf("expected 1 initial + 3 retries = 4 calls, got %d", codeCalls.Load())
+	}
+	if !strings.Contains(strings.ToLower(errOut.String()), "rate limit") {
+		t.Fatalf("expected clear rate-limit error on stderr, got %q", errOut.String())
+	}
+}
+
+func TestA3DeviceTokenBare429AndRetryAfter(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	var tokenCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/device/code":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"user_code":        "ABCD-1234",
+				"device_code":      "devcode-secret-12345678901234567890",
+				"verification_uri": "http://localhost:8000/pair",
+				"interval":         1,
+				"expires_in":       600,
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/device/token":
+			n := tokenCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			if n == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+			if n == 2 {
+				w.Header().Set("Retry-After", "20")
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": "slow_down"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_token": "tk_test_token_123456789012345678901234",
+				"device_id":    42,
+				"token_type":   "Bearer",
+			})
+		}
+	}))
+	defer srv.Close()
+
+	var sleeps []time.Duration
+	now := time.Unix(1000, 0)
+	deps := pairDeps{
+		httpClient: srv.Client(),
+		sleep: func(d time.Duration) {
+			sleeps = append(sleeps, d)
+			now = now.Add(d)
+		},
+		now: func() time.Time { return now },
+	}
+	var out, errOut bytes.Buffer
+	code, err := runPair([]string{"--server", srv.URL}, &out, &errOut, deps)
+	if err != nil || code != 0 {
+		t.Fatalf("expected pair success, got code=%d err=%v stderr=%s", code, err, errOut.String())
+	}
+	if len(sleeps) != 3 || sleeps[1] != 2*time.Second || sleeps[2] < 20*time.Second {
+		t.Fatalf("expected sleeps [1s, 2s, >=20s], got %v", sleeps)
+	}
+}

@@ -149,3 +149,93 @@ func TestWorkLoopBenchmarkTimeout(t *testing.T) {
 		t.Fatalf("got %+v, want benchmark_timeout", gotPayload)
 	}
 }
+
+func TestA4Work429RetryAfterContinuesLoop(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var workCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if workCalls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "45")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+
+	if err := saveConfig(agentConfig{ServerURL: srv.URL, DeviceToken: "tk_123", DeviceID: 42}); err != nil {
+		t.Fatal(err)
+	}
+
+	var sleeps []time.Duration
+	var stdout, stderr bytes.Buffer
+	deps := workDeps{
+		httpClient:   srv.Client(),
+		sleep:        func(d time.Duration) { sleeps = append(sleeps, d) },
+		pollInterval: 30 * time.Second,
+		maxSteps:     2,
+	}
+	code := runWorkLoop(context.Background(), &stdout, &stderr, deps)
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+	if len(sleeps) < 1 || sleeps[0] < 45*time.Second {
+		t.Fatalf("expected first sleep >= 45s on 429, got %v", sleeps)
+	}
+}
+
+func TestA5MeasurementPost429RetriesAnd403Permanent(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.Header().Set("Retry-After", "2")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer srv.Close()
+
+	var sleeps []time.Duration
+	deps := workDeps{
+		httpClient: srv.Client(),
+		sleep:      func(d time.Duration) { sleeps = append(sleeps, d) },
+	}
+	err := postMeasurementWithRetry(
+		context.Background(),
+		srv.URL,
+		"tk_123",
+		workAssignment{JobID: 1, CandidateID: 2},
+		measurementPayload{Status: "completed"},
+		deps,
+	)
+	if err != nil {
+		t.Fatalf("expected 429 then 202 to succeed, got %v", err)
+	}
+	if len(sleeps) != 1 || sleeps[0] != 2*time.Second {
+		t.Fatalf("expected sleep [2s], got %v", sleeps)
+	}
+
+	var calls403 atomic.Int32
+	srv403 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls403.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer srv403.Close()
+
+	deps403 := workDeps{
+		httpClient: srv403.Client(),
+		sleep:      func(d time.Duration) {},
+	}
+	err403 := postMeasurementWithRetry(
+		context.Background(),
+		srv403.URL,
+		"tk_123",
+		workAssignment{JobID: 1, CandidateID: 2},
+		measurementPayload{Status: "completed"},
+		deps403,
+	)
+	if err403 == nil || calls403.Load() != 1 {
+		t.Fatalf("expected 403 to fail permanently without retry, got err=%v calls=%d", err403, calls403.Load())
+	}
+}
