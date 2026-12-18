@@ -1,16 +1,20 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+import hashlib
+import json
+import math
 from pathlib import Path
+import re
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
 from app.db import get_db
-from app.errors import ProblemError
-from app.models import Artifact, Device, Job, JobCandidate
+from app.errors import ProblemError, rate_limited
+from app.models import Artifact, Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.storage import move_to_job_dir
 
@@ -29,13 +33,90 @@ class CreateJobRequest(BaseModel):
     preprocess_mode: str = "imagenet_meanstd"
 
 
+_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+
 @router.post("", status_code=201)
 async def create_job(
     body: CreateJobRequest,
     request: Request,
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
-) -> dict:
+):
+    cfg = request.app.state.settings
+    now = datetime.now(UTC)
+
+    # Serialize job creation per user (R11).
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+
+    idem_key = request.headers.get("Idempotency-Key")
+    fingerprint: str | None = None
+    if idem_key is not None:
+        if not _IDEMPOTENCY_KEY_RE.fullmatch(idem_key):
+            raise ProblemError(
+                400,
+                "invalid_idempotency_key",
+                "Idempotency-Key must be 1-128 characters of [A-Za-z0-9_-]",
+            )
+        canonical = json.dumps(body.model_dump(), sort_keys=True, separators=(",", ":"))
+        fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        existing = (
+            await db.execute(
+                select(Job)
+                .where(
+                    Job.owner_id == user.id,
+                    Job.idempotency_key == idem_key,
+                    Job.created_at > now - timedelta(hours=24),
+                )
+                .order_by(Job.created_at.desc(), Job.id.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            if existing.idempotency_fingerprint == fingerprint:
+                await db.commit()
+                return JSONResponse(
+                    status_code=200,
+                    content={"job_id": existing.id, "status": existing.status},
+                )
+            raise ProblemError(
+                422,
+                "idempotency_key_reused",
+                "Idempotency-Key was already used with a different request body",
+            )
+
+    if cfg.rate_limit_enabled:
+        active_count = (
+            await db.execute(
+                select(func.count())
+                .select_from(Job)
+                .where(Job.owner_id == user.id, Job.status.in_(["pending", "running"]))
+            )
+        ).scalar_one()
+        if active_count >= cfg.quota_active_jobs:
+            raise rate_limited(
+                "too_many_active_jobs",
+                "Too many active jobs; wait for a job to finish",
+                30,
+            )
+
+        daily_times = (
+            await db.execute(
+                select(Job.created_at)
+                .where(Job.owner_id == user.id, Job.created_at > now - timedelta(hours=24))
+                .order_by(Job.created_at.asc())
+            )
+        ).scalars().all()
+        if len(daily_times) >= cfg.quota_jobs_per_day:
+            retry_after = max(
+                1,
+                math.ceil((daily_times[0] + timedelta(hours=24) - now).total_seconds()),
+            )
+            raise rate_limited(
+                "job_daily_limit",
+                f"Daily job limit reached; try again in {retry_after}s",
+                retry_after,
+            )
 
     if body.preprocess_mode not in VALID_PREPROCESS_MODES:
         raise ProblemError(
@@ -86,6 +167,8 @@ async def create_job(
         limit_accuracy_drop=body.limit_accuracy_drop,
         preprocess_mode=body.preprocess_mode,
         status="pending",
+        idempotency_key=idem_key,
+        idempotency_fingerprint=fingerprint,
     )
     db.add(job)
     await db.flush()

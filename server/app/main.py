@@ -44,6 +44,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
     app.state.settings = cfg
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
+    app.state.upload_inflight = {}
+    app.state.upload_inflight_lock = asyncio.Lock()
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):

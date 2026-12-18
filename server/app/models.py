@@ -136,6 +136,7 @@ class Job(Base):
             name="ck_jobs_preprocess_mode",
         ),
         Index("ix_jobs_owner_id_created_at", "owner_id", text("created_at DESC")),
+        Index("ix_jobs_owner_id_idempotency_key", "owner_id", "idempotency_key"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -155,6 +156,8 @@ class Job(Base):
     winner_candidate_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     winner_recipe: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    idempotency_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
