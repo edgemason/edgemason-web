@@ -1,23 +1,144 @@
 import asyncio
+from datetime import UTC, datetime, timedelta
 import hashlib
+import logging
 from pathlib import Path, PurePosixPath
 import secrets
 import zipfile
 
-from fastapi import APIRouter, Depends, File, Request, UploadFile
+from fastapi import APIRouter, Depends, Request
 import onnx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
 from app.db import get_db
-from app.errors import ProblemError
-from app.models import Artifact
+from app.errors import ProblemError, rate_limited
+from app.models import Artifact, User
+from app.ratelimit import check, user_key
 from app.storage import safe_unlink, stream_upload_to_tmp
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
+logger = logging.getLogger(__name__)
 
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 MAX_DATASET_BYTES = 2 * 1024 * 1024 * 1024
+MULTIPART_OVERHEAD_BYTES = 1024 * 1024
+
+
+def upload_gate(kind: str):
+    async def _gate(
+        request: Request,
+        user: CurrentUser,
+        db: AsyncSession = Depends(get_db),
+    ):
+        raw_cl = request.headers.get("content-length")
+        if raw_cl is None:
+            raise ProblemError(411, "length_required", "Content-Length header is required")
+        try:
+            content_length = int(raw_cl)
+        except ValueError as exc:
+            raise ProblemError(400, "invalid_content_length", "Invalid Content-Length header") from exc
+        if content_length < 0:
+            raise ProblemError(400, "invalid_content_length", "Invalid Content-Length header")
+
+        cap = MAX_MODEL_BYTES if kind == "model" else MAX_DATASET_BYTES
+        if content_length > cap + MULTIPART_OVERHEAD_BYTES:
+            raise ProblemError(
+                413,
+                "payload_too_large",
+                f"Upload exceeds maximum allowed size of {cap} bytes",
+            )
+
+        cfg = request.app.state.settings
+        inflight: dict[tuple[int, str], int] = request.app.state.upload_inflight
+        inflight_lock: asyncio.Lock = request.app.state.upload_inflight_lock
+        reserved = False
+
+        if cfg.rate_limit_enabled:
+            async with inflight_lock:
+                in_flight_count = inflight.get((user.id, kind), 0)
+                if in_flight_count >= cfg.quota_unused_uploads:
+                    raise rate_limited(
+                        "too_many_unused_uploads",
+                        "Too many uploads in progress; wait for them to finish",
+                        30,
+                    )
+
+                rule = f"upload_{kind}"
+                dec = check(
+                    request,
+                    rule,
+                    "user",
+                    str(user.id),
+                    user_key(rule, user.id),
+                    cfg.rl_uploads_per_day,
+                    86400,
+                )
+                if not dec.allowed:
+                    raise rate_limited(
+                        "upload_daily_limit",
+                        f"Daily {kind} upload limit reached; try again in {dec.retry_after}s",
+                        dec.retry_after,
+                    )
+
+                await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+                cutoff = datetime.now(UTC) - timedelta(hours=24)
+                stored = list(
+                    (
+                        await db.execute(
+                            select(Artifact)
+                            .where(
+                                Artifact.owner_id == user.id,
+                                Artifact.kind == kind,
+                                Artifact.created_at > cutoff,
+                            )
+                            .order_by(Artifact.created_at.asc(), Artifact.id.asc())
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                to_unlink: list[Path] = []
+                while stored and len(stored) + in_flight_count >= cfg.quota_unused_uploads:
+                    oldest = stored.pop(0)
+                    to_unlink.append(Path(oldest.path))
+                    await db.delete(oldest)
+
+                if len(stored) + in_flight_count >= cfg.quota_unused_uploads:
+                    await db.commit()
+                    raise rate_limited(
+                        "too_many_unused_uploads",
+                        "Too many uploads in progress; wait for them to finish",
+                        30,
+                    )
+
+                await db.commit()
+
+                if to_unlink:
+                    user_hash = hashlib.sha256(str(user.id).encode("utf-8")).hexdigest()[:12]
+                    for path in to_unlink:
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError as exc:
+                            logger.warning("Failed to delete replaced upload %s: %s", path.name, exc)
+                        logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
+
+                inflight[(user.id, kind)] = in_flight_count + 1
+                reserved = True
+
+        try:
+            yield
+        finally:
+            if reserved:
+                async with inflight_lock:
+                    cur = inflight.get((user.id, kind), 0)
+                    if cur <= 1:
+                        inflight.pop((user.id, kind), None)
+                    else:
+                        inflight[(user.id, kind)] = cur - 1
+
+    return _gate
 
 
 def _validate_onnx_file(path: Path, filename: str | None) -> None:
@@ -112,9 +233,14 @@ def _validate_dataset_zip(path: Path) -> None:
 async def upload_model(
     request: Request,
     user: CurrentUser,
-    file: UploadFile = File(...),
+    _: None = Depends(upload_gate("model")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    form = await request.form()
+    file = form.get("file")
+    if file is None or not hasattr(file, "read"):
+        raise ProblemError(400, "missing_file", "Multipart field 'file' is required")
+
     artifact_dir = request.app.state.settings.artifact_dir
     tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".onnx", MAX_MODEL_BYTES)
 
@@ -143,9 +269,14 @@ async def upload_model(
 async def upload_dataset(
     request: Request,
     user: CurrentUser,
-    file: UploadFile = File(...),
+    _: None = Depends(upload_gate("dataset")),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    form = await request.form()
+    file = form.get("file")
+    if file is None or not hasattr(file, "read"):
+        raise ProblemError(400, "missing_file", "Multipart field 'file' is required")
+
     artifact_dir = request.app.state.settings.artifact_dir
     tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".zip", MAX_DATASET_BYTES)
 

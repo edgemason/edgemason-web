@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Blankslate } from "@/components/blankslate";
 import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
@@ -108,6 +108,10 @@ function FileDrop({
   );
 }
 
+function fileKey(file: File): string {
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
 export function NewJobForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -124,7 +128,14 @@ export function NewJobForm() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [modelName, setModelName] = useState("");
   const [datasetName, setDatasetName] = useState("");
+  const idempotencyKeyRef = useRef<string | null>(null);
+  const modelUploadRef = useRef<{ fileKey: string; uploadId: string } | null>(null);
+  const datasetUploadRef = useRef<{ fileKey: string; uploadId: string } | null>(null);
   const authReady = useAuthReady();
+
+  useEffect(() => {
+    idempotencyKeyRef.current = null;
+  }, [deviceId, preprocessMode, limitLatencyMs, limitMemoryMb, limitAccuracyDropPct, modelName, datasetName]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -188,47 +199,69 @@ export function NewJobForm() {
 
     setSubmitting(true);
     try {
-      setStatusText("Uploading ONNX model…");
+      const mKey = fileKey(modelFile);
       let modelUploadId: string;
-      try {
-        const res = await apiPostFile("/api/v1/uploads/model", modelFile);
-        modelUploadId = res.upload_id;
-      } catch (err) {
-        setErrors({
-          model: err instanceof Error ? err.message : "Model upload failed",
-        });
-        setSubmitting(false);
-        setStatusText(null);
-        return;
+      if (modelUploadRef.current?.fileKey === mKey) {
+        modelUploadId = modelUploadRef.current.uploadId;
+      } else {
+        setStatusText("Uploading ONNX model…");
+        try {
+          const res = await apiPostFile("/api/v1/uploads/model", modelFile);
+          modelUploadId = res.upload_id;
+          modelUploadRef.current = { fileKey: mKey, uploadId: modelUploadId };
+        } catch (err) {
+          setErrors({
+            model: err instanceof Error ? err.message : "Model upload failed",
+          });
+          setSubmitting(false);
+          setStatusText(null);
+          return;
+        }
       }
 
-      setStatusText("Uploading dataset ZIP…");
+      const dKey = fileKey(datasetFile);
       let datasetUploadId: string;
-      try {
-        const res = await apiPostFile("/api/v1/uploads/dataset", datasetFile);
-        datasetUploadId = res.upload_id;
-      } catch (err) {
-        setErrors({
-          dataset: err instanceof Error ? err.message : "Dataset upload failed",
-        });
-        setSubmitting(false);
-        setStatusText(null);
-        return;
+      if (datasetUploadRef.current?.fileKey === dKey) {
+        datasetUploadId = datasetUploadRef.current.uploadId;
+      } else {
+        setStatusText("Uploading dataset ZIP…");
+        try {
+          const res = await apiPostFile("/api/v1/uploads/dataset", datasetFile);
+          datasetUploadId = res.upload_id;
+          datasetUploadRef.current = { fileKey: dKey, uploadId: datasetUploadId };
+        } catch (err) {
+          setErrors({
+            dataset: err instanceof Error ? err.message : "Dataset upload failed",
+          });
+          setSubmitting(false);
+          setStatusText(null);
+          return;
+        }
       }
 
       setStatusText("Creating measurement job…");
       try {
-        const created = await createJob({
-          device_id: Number(deviceId),
-          model_upload_id: modelUploadId,
-          dataset_upload_id: datasetUploadId,
-          limit_latency_ms: latencyNum,
-          limit_memory_mb: memoryNum,
-          limit_accuracy_drop: accDropFrac,
-          preprocess_mode: preprocessMode,
-        });
+        if (!idempotencyKeyRef.current) {
+          idempotencyKeyRef.current = crypto.randomUUID();
+        }
+        const created = await createJob(
+          {
+            device_id: Number(deviceId),
+            model_upload_id: modelUploadId,
+            dataset_upload_id: datasetUploadId,
+            limit_latency_ms: latencyNum,
+            limit_memory_mb: memoryNum,
+            limit_accuracy_drop: accDropFrac,
+            preprocess_mode: preprocessMode,
+          },
+          idempotencyKeyRef.current,
+        );
         router.push(`/jobs/${created.job_id}`);
       } catch (err) {
+        if (err instanceof ApiError && err.code === "upload_not_found") {
+          modelUploadRef.current = null;
+          datasetUploadRef.current = null;
+        }
         if (err instanceof ApiError && err.code === "invalid_preprocess_mode") {
           setErrors({ preprocess_mode: err.message });
         } else {
@@ -303,7 +336,10 @@ export function NewJobForm() {
             title="Your model"
             help="An .onnx image classification model"
             fileName={modelName}
-            onFile={setModelName}
+            onFile={(name) => {
+              setModelName(name);
+              modelUploadRef.current = null;
+            }}
           />
           <FileDrop
             id="dataset"
@@ -311,7 +347,10 @@ export function NewJobForm() {
             title="Example images"
             help="A .zip with calibration/ and eval/ folders"
             fileName={datasetName}
-            onFile={setDatasetName}
+            onFile={(name) => {
+              setDatasetName(name);
+              datasetUploadRef.current = null;
+            }}
           />
         </div>
         {errors.model && <p className="mt-2 text-[13px] text-mark">{errors.model}</p>}

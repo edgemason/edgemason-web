@@ -1,4 +1,5 @@
 import io
+from dataclasses import replace
 from pathlib import Path
 import zipfile
 
@@ -150,7 +151,13 @@ def test_load_and_validate_dataset_numeric_sort_and_preprocess(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_jobs_api_preprocess_mode_validation_and_ui(client: AsyncClient) -> None:
+async def test_jobs_api_preprocess_mode_validation_and_ui(
+    app_instance, client: AsyncClient
+) -> None:
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        quota_active_jobs=10,
+    )
     device_id, _ = await pair_device(client, "alice")
 
     async def _upload_pair() -> tuple[str, str]:

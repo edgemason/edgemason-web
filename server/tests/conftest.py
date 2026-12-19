@@ -15,6 +15,7 @@ from app.auth.upsert import upsert_user
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.main import create_app
+from app.ratelimit import InMemorySlidingWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENT_DIR = REPO_ROOT / "agent"
@@ -108,6 +109,44 @@ async def client(app_instance) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app_instance)
     async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
         yield ac
+
+
+class FakeClock:
+    def __init__(self, start: float = 1_000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def fake_clock(app_instance) -> FakeClock:
+    clock = FakeClock()
+    app_instance.state.rate_limiter = InMemorySlidingWindow(
+        max_keys=app_instance.state.settings.rl_max_keys,
+        clock=clock,
+    )
+    return clock
+
+
+@pytest_asyncio.fixture
+async def client_from(app_instance):
+    clients: list[AsyncClient] = []
+
+    def _make(ip: str) -> AsyncClient:
+        transport = ASGITransport(app=app_instance, client=(ip, 1234))
+        ac = AsyncClient(transport=transport, base_url="http://testserver")
+        clients.append(ac)
+        return ac
+
+    try:
+        yield _make
+    finally:
+        for ac in clients:
+            await ac.aclose()
 
 
 async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:

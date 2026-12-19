@@ -7,8 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
 from app.db import get_db
-from app.errors import ProblemError
+from app.errors import ProblemError, rate_limited
 from app.models import Device, DeviceCode
+from app.ratelimit import check, client_ip, global_key, ip_key, record, user_key
+from app.ratelimit.log import log_block
 from app.security import (
     generate_device_code,
     generate_device_token,
@@ -38,6 +40,24 @@ async def create_device_code(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    cfg = request.app.state.settings
+    ip = client_ip(request, list(cfg.trusted_proxies))
+    dec = check(
+        request,
+        "device_code",
+        "ip",
+        ip,
+        ip_key("device_code", ip),
+        cfg.rl_device_code_per_hour,
+        3600,
+    )
+    if not dec.allowed:
+        raise rate_limited(
+            "rate_limited",
+            f"Too many device code requests; try again in {dec.retry_after}s",
+            dec.retry_after,
+        )
+
     now = datetime.now(UTC)
     expires_at = now + timedelta(seconds=CODE_TTL_SECONDS)
 
@@ -66,9 +86,29 @@ async def create_device_code(
 
 @router.post("/device/token")
 async def exchange_device_token(
+    request: Request,
     body: DeviceTokenRequest,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    cfg = request.app.state.settings
+    ip = client_ip(request, list(cfg.trusted_proxies))
+    dec = check(
+        request,
+        "device_token",
+        "ip",
+        ip,
+        ip_key("device_token", ip),
+        cfg.rl_device_token_per_min,
+        60,
+    )
+    if not dec.allowed:
+        raise ProblemError(
+            400,
+            "slow_down",
+            "Polling too frequently",
+            headers={"Retry-After": str(dec.retry_after)},
+        )
+
     now = datetime.now(UTC)
     hashed = hash_device_code(body.device_code)
 
@@ -120,10 +160,56 @@ async def exchange_device_token(
 
 @router.post("/pair")
 async def pair_device(
+    request: Request,
     body: PairRequest,
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    cfg = request.app.state.settings
+    u_key = user_key("pair_failed", user.id)
+    g_key = global_key("pair_global")
+
+    u_dec = check(
+        request,
+        "pair_failed",
+        "user",
+        str(user.id),
+        u_key,
+        cfg.rl_pair_failed_per_min,
+        60,
+        count=False,
+    )
+    if not u_dec.allowed:
+        raise rate_limited(
+            "rate_limited",
+            f"Too many failed pairing attempts; try again in {u_dec.retry_after}s",
+            u_dec.retry_after,
+        )
+
+    # Residual risk: while the global cap is tripped, each brand-new account with
+    # no failures still gets one guess before it is blocked. That is bounded by
+    # Clerk account creation rate, and one guess against ~1.1e12 codes is negligible.
+    if cfg.rate_limit_enabled:
+        limiter = getattr(request.app.state, "rate_limiter", None)
+        if limiter is not None:
+            try:
+                g_dec = limiter.peek(g_key, cfg.rl_pair_failed_global_per_min, 60)
+                if not g_dec.allowed:
+                    has_failure = not limiter.peek(u_key, 1, 60).allowed
+                    if has_failure:
+                        log_block("pair_global", "global", "pair_global", request)
+                        raise rate_limited(
+                            "rate_limited",
+                            f"Pairing is temporarily restricted after failed attempts; try again in {g_dec.retry_after}s",
+                            g_dec.retry_after,
+                        )
+            except ProblemError:
+                raise
+            except Exception:
+                import logging
+
+                logging.getLogger("app.ratelimit").exception("rate limiter error rule=pair_global")
+
     now = datetime.now(UTC)
     normalized = normalize_user_code(body.user_code)
 
@@ -139,6 +225,8 @@ async def pair_device(
     code_row = (await db.execute(stmt)).scalar_one_or_none()
     if code_row is None:
         await db.rollback()
+        record(request, "pair_failed", u_key, 60)
+        record(request, "pair_global", g_key, 60)
         raise ProblemError(404, "code_not_found_or_expired", "Pairing code not found or expired")
 
     code_row.status = "approved"

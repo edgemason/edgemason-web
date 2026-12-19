@@ -9,8 +9,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
-from app.errors import ProblemError
+from app.errors import ProblemError, rate_limited
 from app.models import Device, Job, JobCandidate
+from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
 from app.optimizer.rank import select_winner
 from app.routes.reports import _extract_bearer_token
@@ -74,6 +75,23 @@ async def fetch_work(
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     device = await _resolve_device(request, db, expected_device_id=device_id)
+    cfg = request.app.state.settings
+    dec = check(
+        request,
+        "work",
+        "device",
+        str(device.id),
+        device_key("work", device.id),
+        cfg.rl_work_per_min,
+        60,
+    )
+    if not dec.allowed:
+        raise rate_limited(
+            "rate_limited",
+            f"Too many work polling requests; try again in {dec.retry_after}s",
+            dec.retry_after,
+        )
+
     now = datetime.now(UTC)
     device.last_seen_at = now
 
