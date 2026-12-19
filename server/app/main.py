@@ -5,12 +5,14 @@ import time
 import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
-from app.errors import ProblemError, problem_error_handler
+from app.errors import ProblemError, problem_error_handler, rate_limited
 from app.logs import log_event, request_id_var, setup_logging
-from app.ratelimit import InMemorySlidingWindow
+from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
 from app.routes import devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
 from app.worker import run_worker_loop
@@ -35,6 +37,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
             if start_worker
             else None
         )
+        app.state.worker_task = worker_task
         try:
             yield
         finally:
@@ -51,6 +54,26 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
     app.state.upload_inflight = {}
     app.state.upload_inflight_lock = asyncio.Lock()
+    app.state.worker_task = None
+    app.state.worker_stopped_logged = False
+    health_logger = logging.getLogger("app.health")
+
+    def _worker_state() -> str:
+        task = getattr(app.state, "worker_task", None)
+        if task is None:
+            return "disabled"
+        if not task.done():
+            return "ok"
+        if not getattr(app.state, "worker_stopped_logged", False):
+            app.state.worker_stopped_logged = True
+            exc = task.exception() if not task.cancelled() else None
+            exc_info = (type(exc), exc, exc.__traceback__) if exc is not None else None
+            health_logger.error(
+                "Background worker task stopped unexpectedly",
+                exc_info=exc_info,
+                extra={"event": "worker_stopped"},
+            )
+        return "stopped"
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):
@@ -82,9 +105,88 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
     app.add_exception_handler(ProblemError, problem_error_handler)
 
+    @app.get("/livez")
+    async def livez():
+        worker = _worker_state()
+        if worker == "stopped":
+            return JSONResponse(status_code=503, content={"status": "error", "worker": "stopped"})
+        return {"status": "ok", "worker": worker}
+
     @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    async def healthz(request: Request):
+        cur_settings = request.app.state.settings
+        ip = client_ip(request, cur_settings.trusted_proxies)
+        dec = check(
+            request,
+            "healthz",
+            "ip",
+            ip,
+            ip_key("healthz", ip),
+            cur_settings.rl_healthz_per_min,
+            60,
+        )
+        if not dec.allowed:
+            raise rate_limited("rate_limited", "Too many healthz requests", dec.retry_after)
+
+        worker = _worker_state()
+
+        async def _check_db() -> None:
+            async with request.app.state.session_maker() as session:
+                res = await session.execute(text("SELECT 1"))
+                if res.scalar_one() != 1:
+                    raise RuntimeError("Unexpected SELECT 1 result")
+
+        t0 = time.perf_counter()
+        try:
+            await asyncio.wait_for(_check_db(), timeout=2.0)
+        except TimeoutError as exc:
+            health_logger.warning(
+                "Healthcheck DB timeout",
+                exc_info=exc,
+                extra={
+                    "event": "healthcheck_failed",
+                    "fields": {"db": "timeout", "worker": worker, "error_type": type(exc).__name__},
+                },
+            )
+            return JSONResponse(
+                status_code=503,
+                content={"status": "error", "db": "timeout", "worker": worker},
+            )
+        except Exception as exc:
+            health_logger.warning(
+                "Healthcheck DB unreachable",
+                exc_info=exc,
+                extra={
+                    "event": "healthcheck_failed",
+                    "fields": {
+                        "db": "unreachable",
+                        "worker": worker,
+                        "error_type": type(exc).__name__,
+                    },
+                },
+            )
+            return JSONResponse(
+                status_code=503,
+                content={"status": "error", "db": "unreachable", "worker": worker},
+            )
+
+        db_latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+        if worker == "stopped":
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "error",
+                    "db": "ok",
+                    "db_latency_ms": db_latency_ms,
+                    "worker": "stopped",
+                },
+            )
+        return {
+            "status": "ok",
+            "db": "ok",
+            "db_latency_ms": db_latency_ms,
+            "worker": worker,
+        }
 
     app.include_router(pairing.router)
     app.include_router(reports.router)

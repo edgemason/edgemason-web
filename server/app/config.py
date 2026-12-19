@@ -54,6 +54,7 @@ class Settings:
     rl_pair_failed_global_per_min: int = 100
     rl_work_per_min: int = 6
     rl_uploads_per_day: int = 15
+    rl_healthz_per_min: int = 60
     quota_unused_uploads: int = 2
     quota_active_jobs: int = 2
     quota_jobs_per_day: int = 15
@@ -238,6 +239,9 @@ def get_settings() -> Settings:
         rl_work_per_min=_parse_pos_int("EDGEMASON_RL_WORK_PER_MIN", os.environ.get("EDGEMASON_RL_WORK_PER_MIN"), 6),
         rl_uploads_per_day=_parse_pos_int(
             "EDGEMASON_RL_UPLOADS_PER_DAY", os.environ.get("EDGEMASON_RL_UPLOADS_PER_DAY"), 15
+        ),
+        rl_healthz_per_min=_parse_pos_int(
+            "EDGEMASON_RL_HEALTHZ_PER_MIN", os.environ.get("EDGEMASON_RL_HEALTHZ_PER_MIN"), 60
         ),
         quota_unused_uploads=_parse_pos_int(
             "EDGEMASON_QUOTA_UNUSED_UPLOADS", os.environ.get("EDGEMASON_QUOTA_UNUSED_UPLOADS"), 2
