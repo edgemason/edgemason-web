@@ -48,7 +48,7 @@ async def run_worker_loop(
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Unexpected error in optimizer worker loop")
+            logger.exception("Unexpected error in optimizer worker loop", extra={"event": "worker_crash"})
 
         wakeup_event.clear()
         try:

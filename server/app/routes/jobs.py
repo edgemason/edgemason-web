@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+import logging
 import math
 from pathlib import Path
 import re
@@ -14,11 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Artifact, Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
+from app.optimizer.job_events import log_job_finished
 from app.storage import move_to_job_dir
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
+logger = logging.getLogger(__name__)
 
 AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
 
@@ -182,6 +186,16 @@ async def create_job(
     await db.delete(model_art)
     await db.delete(dataset_art)
     await db.commit()
+    log_event(
+        logger,
+        logging.INFO,
+        "job_created",
+        "Job created",
+        job_id=job.id,
+        user_id=user.id,
+        device_id=device.id,
+        preprocess_mode=job.preprocess_mode,
+    )
 
     wakeup = getattr(request.app.state, "worker_wakeup", None)
     if wakeup is not None:
@@ -340,5 +354,9 @@ async def cancel_job(
         if job.finished_at is None:
             job.finished_at = datetime.now(UTC)
         await db.commit()
+        cands = (
+            await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
+        ).scalars().all()
+        log_job_finished(job, cands)
 
     return {"id": job.id, "status": job.status}

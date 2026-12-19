@@ -1,9 +1,14 @@
+import logging
 import secrets
 
+from sqlalchemy import literal_column
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.logs import log_event
 from app.models import User
+
+logger = logging.getLogger(__name__)
 
 
 async def upsert_user(
@@ -28,10 +33,13 @@ async def upsert_user(
                 "email_verified": email_verified,
             },
         )
-        .returning(User)
+        .returning(User, literal_column("(xmax = 0)").label("inserted"))
     )
     result = await db.execute(stmt)
-    user = result.scalar_one()
+    row = result.one()
+    user, inserted = row[0], bool(row[1])
     await db.commit()
     await db.refresh(user)
+    if inserted:
+        log_event(logger, logging.INFO, "user_first_signin", "First user sign-in", user_id=user.id)
     return user

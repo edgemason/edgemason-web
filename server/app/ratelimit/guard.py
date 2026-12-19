@@ -32,7 +32,11 @@ def check(
     try:
         dec = limiter.hit(key, limit, window_s) if count else limiter.peek(key, limit, window_s)
     except Exception:
-        logger.exception("rate limiter error rule=%s", rule)
+        logger.exception(
+            "Rate limiter error rule=%s",
+            rule,
+            extra={"event": "rate_limiter_error", "fields": {"rule": rule}},
+        )
         return Decision(allowed=True, retry_after=0)
 
     if not dec.allowed:
@@ -52,4 +56,8 @@ def record(request: Request, rule: str, key: str, window_s: int) -> None:
     try:
         limiter.add(key, window_s)
     except Exception:
-        logger.exception("rate limiter error rule=%s", rule)
+        logger.exception(
+            "Rate limiter error rule=%s",
+            rule,
+            extra={"event": "rate_limiter_error", "fields": {"rule": rule}},
+        )

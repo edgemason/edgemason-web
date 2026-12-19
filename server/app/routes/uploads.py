@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Artifact, User
 from app.ratelimit import check, user_key
 from app.storage import safe_unlink, stream_upload_to_tmp
@@ -116,13 +117,26 @@ def upload_gate(kind: str):
                 await db.commit()
 
                 if to_unlink:
-                    user_hash = hashlib.sha256(str(user.id).encode("utf-8")).hexdigest()[:12]
                     for path in to_unlink:
                         try:
                             path.unlink(missing_ok=True)
                         except OSError as exc:
-                            logger.warning("Failed to delete replaced upload %s: %s", path.name, exc)
-                        logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
+                            log_event(
+                                logger,
+                                logging.WARNING,
+                                "upload_unlink_failed",
+                                f"Failed to delete replaced upload {path.name}: {exc}",
+                                kind=kind,
+                                file=path.name,
+                            )
+                        log_event(
+                            logger,
+                            logging.INFO,
+                            "upload_replaced",
+                            "Replaced oldest unused upload",
+                            kind=kind,
+                            user_id=user.id,
+                        )
 
                 inflight[(user.id, kind)] = in_flight_count + 1
                 reserved = True

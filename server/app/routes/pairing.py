@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import logging
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Device, DeviceCode
 from app.ratelimit import check, client_ip, global_key, ip_key, record, user_key
 from app.ratelimit.log import log_block
@@ -21,6 +23,7 @@ from app.security import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["pairing"])
+logger = logging.getLogger(__name__)
 
 CODE_TTL_SECONDS = 600
 POLL_INTERVAL_SECONDS = 5
@@ -150,6 +153,14 @@ async def exchange_device_token(
     row.status = "redeemed"
     await db.commit()
     await db.refresh(device)
+    log_event(
+        logger,
+        logging.INFO,
+        "device_paired",
+        "Device paired",
+        user_id=device.owner_id,
+        device_id=device.id,
+    )
 
     return {
         "device_token": raw_token,

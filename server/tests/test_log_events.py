@@ -151,7 +151,7 @@ async def test_v4_job_created_not_on_replay_or_reject(
 
     capture_json_logs.clear()
     r2 = await client.post("/api/v1/jobs", json=payload, headers=headers)
-    assert r2.status_code == 201
+    assert r2.status_code == 200
     assert capture_json_logs.events("job_created") == []
 
     # Active jobs quota rejection -> no job_created
@@ -397,7 +397,7 @@ async def test_v12_existing_events_structured(
     from app.config import get_settings
     from app.optimizer import sensitivity
     from app.ratelimit.log import log_block
-    from app.worker import worker_loop
+    from app.worker import run_worker_loop
 
     # 1. config_invalid
     capture_json_logs.clear()
@@ -478,7 +478,7 @@ async def test_v12_existing_events_structured(
             raise asyncio.CancelledError()
 
     with pytest.raises(asyncio.CancelledError):
-        await worker_loop(_CrashingSessionMaker(), Path("/tmp"), poll_seconds=0.01)
+        await run_worker_loop(_CrashingSessionMaker(), Path("/tmp"), asyncio.Event())
     assert len(capture_json_logs.events("worker_crash")) == 1
 
 

@@ -13,6 +13,7 @@ from app.errors import ProblemError, rate_limited
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
+from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import select_winner
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
@@ -237,8 +238,12 @@ async def upload_measurement(
     ).scalars().all()
 
     still_pending = any(c.status in ("pending", "running") for c in all_cands)
+    became_final = False
     if not still_pending and job.status == "running":
         select_winner(job, list(all_cands))
+        became_final = True
 
     await db.commit()
+    if became_final:
+        log_job_finished(job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})

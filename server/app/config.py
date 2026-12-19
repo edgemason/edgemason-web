@@ -87,10 +87,26 @@ def _parse_scan_workers(raw: str | None) -> int | None:
     try:
         val = int(stripped)
     except ValueError:
-        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r; falling back to default", raw)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r}; falling back to default",
+            setting="EDGEMASON_SCAN_WORKERS",
+            fallback="default",
+            value=str(raw)[:50],
+        )
         return None
     if val < 1:
-        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r (< 1); falling back to default", raw)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r} (< 1); falling back to default",
+            setting="EDGEMASON_SCAN_WORKERS",
+            fallback="default",
+            value=str(raw)[:50],
+        )
         return None
     return val
 
@@ -103,7 +119,15 @@ def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
         return True
     if val in ("false", "0", "no"):
         return False
-    logger.warning("Invalid %s=%r; falling back to %s", name, raw, default)
+    log_event(
+        logger,
+        logging.WARNING,
+        "config_invalid",
+        f"Invalid {name}={raw!r}; falling back to {default}",
+        setting=name,
+        fallback=default,
+        value=str(raw)[:50],
+    )
     return default
 
 
@@ -113,10 +137,26 @@ def _parse_pos_int(name: str, raw: str | None, default: int) -> int:
     try:
         val = int(raw.strip())
     except ValueError:
-        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r}; falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
         return default
     if val < 1:
-        logger.warning("Invalid %s=%r (< 1); falling back to %d", name, raw, default)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r} (< 1); falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
         return default
     return val
 
@@ -132,7 +172,15 @@ def _parse_trusted_proxies(raw: str | None) -> tuple[IPv4Network | IPv6Network, 
         try:
             nets.append(ip_network(item, strict=False))
         except ValueError:
-            logger.warning("Invalid EDGEMASON_TRUSTED_PROXIES entry %r; ignoring", item)
+            log_event(
+                logger,
+                logging.WARNING,
+                "config_invalid",
+                f"Invalid EDGEMASON_TRUSTED_PROXIES entry {item!r}; ignoring",
+                setting="EDGEMASON_TRUSTED_PROXIES",
+                fallback="ignore",
+                value=item[:50],
+            )
     return tuple(nets)
 
 

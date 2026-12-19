@@ -3,7 +3,7 @@ import logging
 
 from fastapi import Request
 
-from app.errors import get_request_id
+from app.logs import log_event
 
 logger = logging.getLogger("app.ratelimit")
 
@@ -13,11 +13,14 @@ def _hash_key(raw_key: str) -> str:
 
 
 def log_block(rule: str, key_type: str, raw_key: str, request: Request) -> None:
-    logger.warning(
-        "rate_limited rule=%s key_type=%s key=%s path=%s request_id=%s",
-        rule,
-        key_type,
-        _hash_key(raw_key),
-        request.url.path,
-        get_request_id(request),
+    hashed = _hash_key(raw_key)
+    log_event(
+        logger,
+        logging.WARNING,
+        "rate_limited",
+        f"Rate limited rule={rule} key_type={key_type} key={hashed} path={request.url.path}",
+        rule=rule,
+        key_type=key_type,
+        key=hashed,
+        path=request.url.path,
     )
