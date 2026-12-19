@@ -94,16 +94,16 @@ async def test_q2_missing_content_length_returns_411(
 @pytest.mark.asyncio
 async def test_q3_unused_upload_quota_per_kind(app_instance, client: AsyncClient) -> None:
     set_auth_user(app_instance, "alice")
-    await _upload_model(client)
-    await _upload_model(client)
+    m1 = await _upload_model(client)
+    m2 = await _upload_model(client)
 
-    blocked = await client.post(
+    resp = await client.post(
         "/api/v1/uploads/model",
         files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
     )
-    assert blocked.status_code == 429
-    assert blocked.json()["error"] == "too_many_unused_uploads"
-    assert int(blocked.headers["Retry-After"]) >= 1
+    assert resp.status_code == 200
+    m3 = resp.json()["upload_id"]
+    assert m3 not in (m1, m2)
 
     # Dataset uploads have their own separate unused quota.
     await _upload_dataset(client)
@@ -128,7 +128,10 @@ async def test_q5_concurrent_uploads_respect_inflight_reservation(
     app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     set_auth_user(app_instance, "alice")
-    await _upload_model(client)  # 1 unused already stored (cap = 2)
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        quota_unused_uploads=1,
+    )
 
     from app.routes import uploads as uploads_mod
 
@@ -218,22 +221,12 @@ async def test_q7_rejected_uploads_do_not_consume_daily_count(
         )
     ).status_code == 411
 
-    # 2 valid uploads + 1 unused-quota 429 rejection
-    await _upload_model(client)
-    await _upload_model(client)
-    assert (
-        await client.post(
-            "/api/v1/uploads/model",
-            files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
-        )
-    ).status_code == 429
-
-    # Raise unused quota and verify all 13 remaining daily slots are still available.
+    # Raise unused quota and verify all 15 daily slots are still available.
     app_instance.state.settings = replace(
         app_instance.state.settings,
         quota_unused_uploads=100,
     )
-    for _ in range(13):
+    for _ in range(15):
         await _upload_model(client)
 
     assert (
@@ -445,3 +438,180 @@ async def test_q14_master_switch_off_skips_quotas_keeps_idempotency(
     dup = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1), headers={"Idempotency-Key": "k1"})
     assert dup.status_code == 200
     assert dup.json()["job_id"] == r1.json()["job_id"]
+
+
+@pytest.mark.asyncio
+async def test_q15_replaces_oldest_unused_upload_at_limit(
+    app_instance, client: AsyncClient
+) -> None:
+    set_auth_user(app_instance, "alice")
+    m1 = await _upload_model(client)
+    m2 = await _upload_model(client)
+
+    async with app_instance.state.session_maker() as db:
+        p1 = Path(
+            (await db.execute(select(Artifact.path).where(Artifact.upload_id == m1))).scalar_one()
+        )
+        p2 = Path(
+            (await db.execute(select(Artifact.path).where(Artifact.upload_id == m2))).scalar_one()
+        )
+    assert p1.exists() and p2.exists()
+
+    resp = await client.post(
+        "/api/v1/uploads/model",
+        files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
+    )
+    assert resp.status_code == 200
+    m3 = resp.json()["upload_id"]
+
+    assert not p1.exists()
+    assert p2.exists()
+    async with app_instance.state.session_maker() as db:
+        rows = (
+            await db.execute(
+                select(Artifact.upload_id).where(Artifact.kind == "model")
+            )
+        ).scalars().all()
+    assert set(rows) == {m2, m3}
+
+
+@pytest.mark.asyncio
+async def test_q16_replacement_only_affects_same_kind(
+    app_instance, client: AsyncClient
+) -> None:
+    set_auth_user(app_instance, "alice")
+    m1 = await _upload_model(client)
+    m2 = await _upload_model(client)
+    d1 = await _upload_dataset(client)
+
+    async with app_instance.state.session_maker() as db:
+        d1_path = Path(
+            (await db.execute(select(Artifact.path).where(Artifact.upload_id == d1))).scalar_one()
+        )
+
+    m3 = await _upload_model(client)
+    assert m3 not in (m1, m2)
+    assert d1_path.exists()
+    async with app_instance.state.session_maker() as db:
+        ds_rows = (
+            await db.execute(
+                select(Artifact.upload_id).where(Artifact.kind == "dataset")
+            )
+        ).scalars().all()
+    assert ds_rows == [d1]
+
+
+@pytest.mark.asyncio
+async def test_q17_job_used_upload_is_never_deleted(
+    app_instance, client: AsyncClient
+) -> None:
+    device_id, _ = await pair_device(client, "alice")
+    m1 = await _upload_model(client)
+    d1 = await _upload_dataset(client)
+    create = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))
+    assert create.status_code == 201
+    job_id = create.json()["job_id"]
+
+    async with app_instance.state.session_maker() as db:
+        job_model_path = Path(
+            (await db.execute(select(Job.model_path).where(Job.id == job_id))).scalar_one()
+        )
+    assert job_model_path.exists()
+
+    m2 = await _upload_model(client)
+    m3 = await _upload_model(client)
+    m4 = await _upload_model(client)
+
+    assert job_model_path.exists()
+    async with app_instance.state.session_maker() as db:
+        rows = (
+            await db.execute(
+                select(Artifact.upload_id).where(Artifact.kind == "model")
+            )
+        ).scalars().all()
+    assert set(rows) == {m3, m4}
+    assert m2 not in rows
+
+
+@pytest.mark.asyncio
+async def test_q18_inflight_uploads_never_deleted_and_concurrent_at_limit(
+    app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_auth_user(app_instance, "alice")
+    from app.routes import uploads as uploads_mod
+
+    orig_stream = uploads_mod.stream_upload_to_tmp
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    pause_next = True
+
+    async def _slow_stream(*args, **kwargs):
+        if pause_next:
+            entered.set()
+            await release.wait()
+        return await orig_stream(*args, **kwargs)
+
+    monkeypatch.setattr(uploads_mod, "stream_upload_to_tmp", _slow_stream)
+
+    async def _do_upload():
+        return await client.post(
+            "/api/v1/uploads/model",
+            files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
+        )
+
+    # (a) All 2 slots taken by in-flight uploads -> 3rd gets 429 with new message.
+    t1 = asyncio.create_task(_do_upload())
+    await entered.wait()
+    entered.clear()
+    t2 = asyncio.create_task(_do_upload())
+    await entered.wait()
+
+    blocked = await _do_upload()
+    assert blocked.status_code == 429
+    assert blocked.json()["error"] == "too_many_unused_uploads"
+    assert "Too many uploads in progress; wait for them to finish" in blocked.json()["error_description"]
+
+    release.set()
+    r1, r2 = await asyncio.gather(t1, t2)
+    assert r1.status_code == 200 and r2.status_code == 200
+    m1, m2 = r1.json()["upload_id"], r2.json()["upload_id"]
+
+    # (b) Two concurrent uploads at the limit (m1, m2 stored) replace m1 & m2, not each other.
+    entered.clear()
+    release.clear()
+    t3 = asyncio.create_task(_do_upload())
+    await entered.wait()
+    pause_next = False
+    r4 = await _do_upload()
+    release.set()
+    r3 = await t3
+
+    assert r3.status_code == 200 and r4.status_code == 200
+    m3, m4 = r3.json()["upload_id"], r4.json()["upload_id"]
+    async with app_instance.state.session_maker() as db:
+        rows = (
+            await db.execute(select(Artifact).where(Artifact.kind == "model"))
+        ).scalars().all()
+    assert {r.upload_id for r in rows} == {m3, m4}
+    assert m1 not in {m3, m4} and m2 not in {m3, m4}
+    assert all(Path(r.path).exists() for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_q19_below_limit_and_other_user_untouched(
+    app_instance, client: AsyncClient
+) -> None:
+    set_auth_user(app_instance, "bob")
+    bob_m1 = await _upload_model(client)
+
+    set_auth_user(app_instance, "alice")
+    alice_m1 = await _upload_model(client)
+    alice_m2 = await _upload_model(client)
+
+    async with app_instance.state.session_maker() as db:
+        rows = (
+            await db.execute(select(Artifact).where(Artifact.kind == "model"))
+        ).scalars().all()
+    ids = {r.upload_id for r in rows}
+    assert ids == {bob_m1, alice_m1, alice_m2}
+    assert all(Path(r.path).exists() for r in rows)
