@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
-from app.models import Artifact
+from app.models import Artifact, User
 from app.ratelimit import check, user_key
 from app.storage import safe_unlink, stream_upload_to_tmp
 
@@ -82,25 +82,47 @@ def upload_gate(kind: str):
                         dec.retry_after,
                     )
 
+                await db.execute(select(User.id).where(User.id == user.id).with_for_update())
                 cutoff = datetime.now(UTC) - timedelta(hours=24)
-                stored = (
-                    await db.execute(
-                        select(Artifact)
-                        .where(
-                            Artifact.owner_id == user.id,
-                            Artifact.kind == kind,
-                            Artifact.created_at > cutoff,
+                stored = list(
+                    (
+                        await db.execute(
+                            select(Artifact)
+                            .where(
+                                Artifact.owner_id == user.id,
+                                Artifact.kind == kind,
+                                Artifact.created_at > cutoff,
+                            )
+                            .order_by(Artifact.created_at.asc(), Artifact.id.asc())
                         )
-                        .order_by(Artifact.created_at.asc(), Artifact.id.asc())
                     )
-                ).scalars().all()
-                if len(stored) + in_flight_count >= cfg.quota_unused_uploads and stored:
-                    oldest = stored[0]
-                    safe_unlink(Path(oldest.path))
+                    .scalars()
+                    .all()
+                )
+                to_unlink: list[Path] = []
+                while stored and len(stored) + in_flight_count >= cfg.quota_unused_uploads:
+                    oldest = stored.pop(0)
+                    to_unlink.append(Path(oldest.path))
                     await db.delete(oldest)
+
+                if len(stored) + in_flight_count >= cfg.quota_unused_uploads:
                     await db.commit()
+                    raise rate_limited(
+                        "too_many_unused_uploads",
+                        "Too many uploads in progress; wait for them to finish",
+                        30,
+                    )
+
+                await db.commit()
+
+                if to_unlink:
                     user_hash = hashlib.sha256(str(user.id).encode("utf-8")).hexdigest()[:12]
-                    logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
+                    for path in to_unlink:
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError as exc:
+                            logger.warning("Failed to delete replaced upload %s: %s", path.name, exc)
+                        logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
 
                 inflight[(user.id, kind)] = in_flight_count + 1
                 reserved = True
