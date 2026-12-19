@@ -1,7 +1,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 import hashlib
-import math
+import logging
 from pathlib import Path, PurePosixPath
 import secrets
 import zipfile
@@ -19,6 +19,7 @@ from app.ratelimit import check, user_key
 from app.storage import safe_unlink, stream_upload_to_tmp
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
+logger = logging.getLogger(__name__)
 
 MAX_MODEL_BYTES = 500 * 1024 * 1024
 MAX_DATASET_BYTES = 2 * 1024 * 1024 * 1024
@@ -56,32 +57,12 @@ def upload_gate(kind: str):
 
         if cfg.rate_limit_enabled:
             async with inflight_lock:
-                cutoff = datetime.now(UTC) - timedelta(hours=24)
-                stored_times = (
-                    await db.execute(
-                        select(Artifact.created_at)
-                        .where(
-                            Artifact.owner_id == user.id,
-                            Artifact.kind == kind,
-                            Artifact.created_at > cutoff,
-                        )
-                        .order_by(Artifact.created_at.asc())
-                    )
-                ).scalars().all()
                 in_flight_count = inflight.get((user.id, kind), 0)
-                if len(stored_times) + in_flight_count >= cfg.quota_unused_uploads:
-                    if stored_times:
-                        oldest = stored_times[0]
-                        retry_after = max(
-                            1,
-                            math.ceil((oldest + timedelta(hours=24) - datetime.now(UTC)).total_seconds()),
-                        )
-                    else:
-                        retry_after = 30
+                if in_flight_count >= cfg.quota_unused_uploads:
                     raise rate_limited(
                         "too_many_unused_uploads",
-                        "Too many unused uploads; delete or use an upload in a job first",
-                        retry_after,
+                        "Too many uploads in progress; wait for them to finish",
+                        30,
                     )
 
                 rule = f"upload_{kind}"
@@ -100,6 +81,26 @@ def upload_gate(kind: str):
                         f"Daily {kind} upload limit reached; try again in {dec.retry_after}s",
                         dec.retry_after,
                     )
+
+                cutoff = datetime.now(UTC) - timedelta(hours=24)
+                stored = (
+                    await db.execute(
+                        select(Artifact)
+                        .where(
+                            Artifact.owner_id == user.id,
+                            Artifact.kind == kind,
+                            Artifact.created_at > cutoff,
+                        )
+                        .order_by(Artifact.created_at.asc(), Artifact.id.asc())
+                    )
+                ).scalars().all()
+                if len(stored) + in_flight_count >= cfg.quota_unused_uploads and stored:
+                    oldest = stored[0]
+                    safe_unlink(Path(oldest.path))
+                    await db.delete(oldest)
+                    await db.commit()
+                    user_hash = hashlib.sha256(str(user.id).encode("utf-8")).hexdigest()[:12]
+                    logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
 
                 inflight[(user.id, kind)] = in_flight_count + 1
                 reserved = True
