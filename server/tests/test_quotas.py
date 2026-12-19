@@ -615,3 +615,168 @@ async def test_q19_below_limit_and_other_user_untouched(
     ids = {r.upload_id for r in rows}
     assert ids == {bob_m1, alice_m1, alice_m2}
     assert all(Path(r.path).exists() for r in rows)
+
+
+@pytest.mark.asyncio
+async def test_q20_replacement_commit_failure_preserves_oldest_file_and_row(
+    app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_auth_user(app_instance, "alice")
+    m1 = await _upload_model(client)
+    m2 = await _upload_model(client)
+
+    async with app_instance.state.session_maker() as db:
+        p1 = Path(
+            (await db.execute(select(Artifact.path).where(Artifact.upload_id == m1))).scalar_one()
+        )
+    assert p1.exists()
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    orig_commit = AsyncSession.commit
+
+    async def _fail_on_delete_commit(self, *args, **kwargs):
+        if self.deleted:
+            raise RuntimeError("db commit failed")
+        return await orig_commit(self, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "commit", _fail_on_delete_commit)
+
+    with pytest.raises(RuntimeError, match="db commit failed"):
+        await client.post(
+            "/api/v1/uploads/model",
+            files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
+        )
+
+    assert p1.exists()
+    async with app_instance.state.session_maker() as db:
+        ids = (
+            await db.execute(select(Artifact.upload_id).where(Artifact.kind == "model"))
+        ).scalars().all()
+    assert set(ids) == {m1, m2}
+
+
+@pytest.mark.asyncio
+async def test_q21_replaces_until_room_with_inflight_upload(
+    app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_auth_user(app_instance, "alice")
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        quota_unused_uploads=3,
+    )
+    await _upload_model(client)
+    await _upload_model(client)
+
+    from app.routes import uploads as uploads_mod
+
+    orig_stream = uploads_mod.stream_upload_to_tmp
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    pause_first = True
+
+    async def _slow_stream(*args, **kwargs):
+        nonlocal pause_first
+        if pause_first:
+            pause_first = False
+            entered.set()
+            await release.wait()
+        return await orig_stream(*args, **kwargs)
+
+    monkeypatch.setattr(uploads_mod, "stream_upload_to_tmp", _slow_stream)
+
+    async def _do_upload():
+        return await client.post(
+            "/api/v1/uploads/model",
+            files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
+        )
+
+    t_slow = asyncio.create_task(_do_upload())
+    await entered.wait()
+
+    # Now 2 stored + 1 in-flight; lower quota back to 2 and start another upload.
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        quota_unused_uploads=2,
+    )
+    r_new = await _do_upload()
+    release.set()
+    r_slow = await t_slow
+
+    assert r_slow.status_code == 200
+    assert r_new.status_code == 200
+
+    async with app_instance.state.session_maker() as db:
+        count = (
+            await db.execute(
+                select(func.count()).select_from(Artifact).where(Artifact.kind == "model")
+            )
+        ).scalar_one()
+    assert count == 2
+
+
+@pytest.mark.asyncio
+async def test_q22_replace_vs_job_create_race_serializes_on_user_lock(
+    app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device_id, _ = await pair_device(client, "alice")
+    m1 = await _upload_model(client)
+    m2 = await _upload_model(client)
+    d1 = await _upload_dataset(client)
+
+    # Return the already-persisted User directly from current_user so the test
+    # isolates the FOR UPDATE lock inside create_job vs upload_gate (not upsert_user).
+    from app.auth import current_user
+    from app.models import User
+
+    async with app_instance.state.session_maker() as db:
+        alice_user = (
+            await db.execute(select(User).where(User.email == "alice@example.com"))
+        ).scalar_one()
+
+    app_instance.dependency_overrides[current_user] = lambda: alice_user
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    orig_flush = AsyncSession.flush
+    flushed_job = asyncio.Event()
+    release_job = asyncio.Event()
+
+    async def _slow_job_flush(self, *args, **kwargs):
+        has_job = any(isinstance(obj, Job) for obj in self.new)
+        res = await orig_flush(self, *args, **kwargs)
+        if has_job:
+            flushed_job.set()
+            await release_job.wait()
+        return res
+
+    monkeypatch.setattr(AsyncSession, "flush", _slow_job_flush)
+
+    async def _post_job():
+        async with AsyncClient(transport=ASGITransport(app=app_instance), base_url="http://testserver") as ac:
+            return await ac.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))
+
+    t_job = asyncio.create_task(_post_job())
+    await flushed_job.wait()
+
+    async def _post_upload():
+        async with AsyncClient(transport=ASGITransport(app=app_instance), base_url="http://testserver") as ac:
+            return await ac.post(
+                "/api/v1/uploads/model",
+                files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
+            )
+
+    t_upload = asyncio.create_task(_post_upload())
+    await asyncio.sleep(0.05)
+    release_job.set()
+
+    r_job, r_upload = await asyncio.gather(t_job, t_upload)
+    assert r_job.status_code == 201, r_job.text
+    assert r_upload.status_code == 200, r_upload.text
+
+    job_id = r_job.json()["job_id"]
+    async with app_instance.state.session_maker() as db:
+        job_model = Path(
+            (await db.execute(select(Job.model_path).where(Job.id == job_id))).scalar_one()
+        )
+    assert job_model.exists()
