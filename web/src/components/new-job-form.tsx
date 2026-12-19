@@ -258,6 +258,10 @@ export function NewJobForm() {
         );
         router.push(`/jobs/${created.job_id}`);
       } catch (err) {
+        if (err instanceof ApiError && err.code === "upload_not_found") {
+          modelUploadRef.current = null;
+          datasetUploadRef.current = null;
+        }
         if (err instanceof ApiError && err.code === "invalid_preprocess_mode") {
           setErrors({ preprocess_mode: err.message });
         } else {
