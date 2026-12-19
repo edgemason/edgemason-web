@@ -180,12 +180,27 @@ def capture_json_logs() -> LogCapture:
     handler.setFormatter(JsonFormatter())
     root = logging.getLogger()
     prev_level = root.level
-    root.setLevel(logging.INFO)
-    root.addHandler(handler)
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+    orig_call_handlers = logging.Logger.callHandlers
+
+    def _wrapped_call_handlers(self: logging.Logger, record: logging.LogRecord) -> None:
+        orig_call_handlers(self, record)
+        c: logging.Logger | None = self
+        while c is not None:
+            if c is root:
+                if root.level == logging.NOTSET or record.levelno >= root.level:
+                    handler.emit(record)
+                break
+            if not c.propagate:
+                break
+            c = c.parent
+
+    logging.Logger.callHandlers = _wrapped_call_handlers  # type: ignore[method-assign]
     try:
         yield LogCapture(stream)
     finally:
-        root.removeHandler(handler)
+        logging.Logger.callHandlers = orig_call_handlers  # type: ignore[method-assign]
         root.setLevel(prev_level)
 
 

@@ -1,5 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
+import logging
+import time
 import uuid
 
 from fastapi import FastAPI, Request
@@ -7,6 +9,7 @@ from fastapi import FastAPI, Request
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler
+from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow
 from app.routes import devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
@@ -15,6 +18,8 @@ from app.worker import run_worker_loop
 
 def create_app(settings: Settings | None = None, start_worker: bool = True) -> FastAPI:
     cfg = settings or get_settings()
+    setup_logging(cfg)
+    http_logger = logging.getLogger("app.http")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -49,10 +54,31 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next):
-        request.state.request_id = str(uuid.uuid4())
-        response = await call_next(request)
-        response.headers["X-Request-ID"] = request.state.request_id
-        return response
+        rid = str(uuid.uuid4())
+        request.state.request_id = rid
+        token = request_id_var.set(rid)
+        t0 = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            response.headers["X-Request-ID"] = rid
+            return response
+        finally:
+            duration_ms = round((time.perf_counter() - t0) * 1000, 1)
+            path = request.url.path
+            if not (path in ("/livez", "/healthz") and status == 200):
+                log_event(
+                    http_logger,
+                    logging.ERROR if status >= 500 else logging.INFO,
+                    "http_request",
+                    f"{request.method} {path} -> {status}",
+                    method=request.method,
+                    path=path,
+                    status=status,
+                    duration_ms=duration_ms,
+                )
+            request_id_var.reset(token)
 
     app.add_exception_handler(ProblemError, problem_error_handler)
 

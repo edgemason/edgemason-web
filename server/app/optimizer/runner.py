@@ -6,6 +6,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.logs import job_id_var
 from app.models import Job, JobCandidate, Report
 from app.optimizer.calibration import prepare_calibration_cache
 from app.optimizer.dataset import (
@@ -101,6 +102,7 @@ async def run_job(
     await_device: bool = True,
 ) -> None:
     dataset_path_to_clean: str | None = None
+    token = job_id_var.set(job_id)
     try:
         async with session_maker() as db:
             job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
@@ -392,3 +394,4 @@ async def run_job(
             if job is not None:
                 job.dataset_path = None
                 await db.commit()
+        job_id_var.reset(token)

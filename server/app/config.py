@@ -6,6 +6,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from app.logs import log_event
+
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -55,6 +57,8 @@ class Settings:
     quota_unused_uploads: int = 2
     quota_active_jobs: int = 2
     quota_jobs_per_day: int = 15
+    log_format: str = "json"
+    log_level: str = "INFO"
 
     def __str__(self) -> str:
         return (
@@ -132,6 +136,24 @@ def _parse_trusted_proxies(raw: str | None) -> tuple[IPv4Network | IPv6Network, 
     return tuple(nets)
 
 
+def _parse_choice(name: str, raw: str | None, valid: tuple[str, ...], default: str) -> str:
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    for opt in valid:
+        if val == opt.lower():
+            return opt
+    log_event(
+        logger,
+        logging.WARNING,
+        "config_invalid",
+        f"Invalid {name}={raw[:50]!r}; falling back to {default}",
+        setting=name,
+        fallback=default,
+    )
+    return default
+
+
 def get_settings() -> Settings:
     return Settings(
         database_url=os.environ.get(
@@ -177,5 +199,14 @@ def get_settings() -> Settings:
         ),
         quota_jobs_per_day=_parse_pos_int(
             "EDGEMASON_QUOTA_JOBS_PER_DAY", os.environ.get("EDGEMASON_QUOTA_JOBS_PER_DAY"), 15
+        ),
+        log_format=_parse_choice(
+            "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"
+        ),
+        log_level=_parse_choice(
+            "EDGEMASON_LOG_LEVEL",
+            os.environ.get("EDGEMASON_LOG_LEVEL"),
+            ("DEBUG", "INFO", "WARNING", "ERROR"),
+            "INFO",
         ),
     )
