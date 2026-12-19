@@ -1,5 +1,7 @@
 from collections.abc import AsyncIterator
+import io
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -147,6 +149,44 @@ async def client_from(app_instance):
     finally:
         for ac in clients:
             await ac.aclose()
+
+
+class LogCapture:
+    def __init__(self, stream: io.StringIO) -> None:
+        self.stream = stream
+
+    @property
+    def raw_lines(self) -> list[str]:
+        return [line for line in self.stream.getvalue().splitlines() if line.strip()]
+
+    @property
+    def records(self) -> list[dict]:
+        return [json.loads(line) for line in self.raw_lines]
+
+    def events(self, name: str) -> list[dict]:
+        return [r for r in self.records if r.get("event") == name]
+
+    def clear(self) -> None:
+        self.stream.seek(0)
+        self.stream.truncate(0)
+
+
+@pytest.fixture
+def capture_json_logs() -> LogCapture:
+    from app.logs import JsonFormatter
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    root = logging.getLogger()
+    prev_level = root.level
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    try:
+        yield LogCapture(stream)
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(prev_level)
 
 
 async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:
