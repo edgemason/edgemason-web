@@ -2,6 +2,10 @@
 
 EdgeMason optimizes and benchmarks ONNX image classification models on real edge hardware. You upload an `.onnx` model and a small labelled dataset; the server builds int8-quantized candidate models, ranks layers by quantization sensitivity, checks accuracy, and sends the candidates to your hardware (tested on Raspberry Pi 5), which measures real latency and peak memory. You get the best candidate that fits your latency, memory, and accuracy-drop limits.
 
+## Demo
+
+- [Watch the end-to-end demo video on Google Drive](https://drive.google.com/file/d/1yT_kOlUsDH6Zn9aPdH3nJyrhvjcKUk5i/view?usp=sharing)
+
 ## How It Fits Together
 
 ```text
