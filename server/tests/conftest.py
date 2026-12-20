@@ -75,7 +75,7 @@ async def app_instance(tmp_path: Path):
     base_settings = get_settings()
     settings = Settings(
         database_url=base_settings.database_url,
-        public_base_url="http://testserver",
+        web_base_url="http://testserver",
         schema_path=base_settings.schema_path,
         artifact_dir=tmp_path / "artifacts",
         clerk_secret_key=base_settings.clerk_secret_key or "test_secret_placeholder",

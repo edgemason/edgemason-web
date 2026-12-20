@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import Job
 from app.optimizer.dataset import load_and_validate_dataset
 
-MAX_INPUTS_SAMPLES = 100
+MAX_INPUTS_SAMPLES = 100  # part of the device inputs pack contract
 
 
 def save_samples_cache(work_dir: Path, eval_samples: list[tuple[np.ndarray, int]]) -> Path:

@@ -25,9 +25,7 @@ from app.security import (
 router = APIRouter(prefix="/api/v1", tags=["pairing"])
 logger = logging.getLogger(__name__)
 
-CODE_TTL_SECONDS = 600
-POLL_INTERVAL_SECONDS = 5
-SLOW_DOWN_WINDOW_SECONDS = 2
+SLOW_DOWN_WINDOW_SECONDS = 2  # RFC 8628 polling contract
 
 
 class DeviceTokenRequest(BaseModel):
@@ -62,7 +60,7 @@ async def create_device_code(
         )
 
     now = datetime.now(UTC)
-    expires_at = now + timedelta(seconds=CODE_TTL_SECONDS)
+    expires_at = now + timedelta(seconds=cfg.pair_code_ttl_s)
 
     user_code = generate_user_code()
     raw_device_code = generate_device_code()
@@ -77,13 +75,13 @@ async def create_device_code(
     db.add(row)
     await db.commit()
 
-    base_url = request.app.state.settings.public_base_url
+    base_url = cfg.web_base_url
     return {
         "user_code": user_code,
         "device_code": raw_device_code,
         "verification_uri": f"{base_url}/pair",
-        "interval": POLL_INTERVAL_SECONDS,
-        "expires_in": CODE_TTL_SECONDS,
+        "interval": cfg.pair_poll_interval_s,
+        "expires_in": cfg.pair_code_ttl_s,
     }
 
 

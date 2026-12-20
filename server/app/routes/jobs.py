@@ -70,7 +70,7 @@ async def create_job(
                 .where(
                     Job.owner_id == user.id,
                     Job.idempotency_key == idem_key,
-                    Job.created_at > now - timedelta(hours=24),
+                    Job.created_at > now - timedelta(hours=24),  # 24 h idempotency window
                 )
                 .order_by(Job.created_at.desc(), Job.id.desc())
                 .limit(1)
@@ -107,7 +107,7 @@ async def create_job(
         daily_times = (
             await db.execute(
                 select(Job.created_at)
-                .where(Job.owner_id == user.id, Job.created_at > now - timedelta(hours=24))
+                .where(Job.owner_id == user.id, Job.created_at > now - timedelta(hours=24))  # defines "per day" quota window
                 .order_by(Job.created_at.asc())
             )
         ).scalars().all()

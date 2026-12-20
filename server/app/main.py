@@ -33,7 +33,14 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         app.state.report_validator = load_report_validator(cfg.schema_path)
         app.state.worker_wakeup = wakeup
         worker_task = (
-            asyncio.create_task(run_worker_loop(session_maker, cfg.artifact_dir, wakeup))
+            asyncio.create_task(
+                run_worker_loop(
+                    session_maker,
+                    cfg.artifact_dir,
+                    wakeup,
+                    unused_upload_ttl_hours=cfg.unused_upload_ttl_hours,
+                )
+            )
             if start_worker
             else None
         )
@@ -138,7 +145,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
 
         t0 = time.perf_counter()
         try:
-            await asyncio.wait_for(_check_db(), timeout=2.0)
+            await asyncio.wait_for(_check_db(), timeout=cur_settings.healthz_db_timeout_s)
         except TimeoutError as exc:
             health_logger.warning(
                 "Healthcheck DB timeout",

@@ -14,8 +14,6 @@ from app.security import compute_fingerprint, hash_device_token
 
 router = APIRouter(prefix="/api/v1", tags=["reports"])
 
-MAX_REPORT_BYTES = 65536
-
 
 def _extract_bearer_token(request: Request) -> str:
     auth = request.headers.get("Authorization", "")
@@ -31,11 +29,12 @@ async def upload_report(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
+    max_report_bytes = request.app.state.settings.max_report_bytes
     content_length = request.headers.get("Content-Length")
     if content_length is not None:
         try:
-            if int(content_length) > MAX_REPORT_BYTES:
-                raise ProblemError(413, "payload_too_large", "Report exceeds 65536 bytes")
+            if int(content_length) > max_report_bytes:
+                raise ProblemError(413, "payload_too_large", f"Report exceeds {max_report_bytes} bytes")
         except ValueError:
             pass
 
@@ -43,8 +42,8 @@ async def upload_report(
     token_hash = hash_device_token(raw_token)
 
     raw_body = await request.body()
-    if len(raw_body) > MAX_REPORT_BYTES:
-        raise ProblemError(413, "payload_too_large", "Report exceeds 65536 bytes")
+    if len(raw_body) > max_report_bytes:
+        raise ProblemError(413, "payload_too_large", f"Report exceeds {max_report_bytes} bytes")
 
     stmt = (
         select(Device, User)

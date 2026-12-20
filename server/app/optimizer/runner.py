@@ -30,7 +30,7 @@ from app.storage import job_artifact_path, safe_unlink
 
 # Progress is counted in steps: 3 steps before candidates (dataset validation,
 # baseline accuracy, sensitivity scan), then one step per candidate in MENU.
-PROGRESS_STAGES_BEFORE_CANDIDATES = 3
+PROGRESS_STAGES_BEFORE_CANDIDATES = 3  # fixed stages: dataset validation, baseline fp32, sensitivity scan
 
 
 async def _is_cancelled(session_maker: async_sessionmaker[AsyncSession], job_id: int) -> bool:
