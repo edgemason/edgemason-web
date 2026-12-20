@@ -114,15 +114,19 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
      mise run build-armv6
      ```
 
-4. Copy the binary to the Pi:
+4. Copy the binary to the Pi (`edgemason-agent-arm64` for Pi 3/4/5 64-bit, or `edgemason-agent-armv6` for Pi Zero/1):
    ```bash
    scp agent/dist/edgemason-agent-arm64 <user>@<pi-ip>:~/
+   # Or for Pi Zero / 1:
+   # scp agent/dist/edgemason-agent-armv6 <user>@<pi-ip>:~/
    ```
 
-5. SSH into the Pi and install the binary:
+5. SSH into the Pi and install the binary (`edgemason-agent-arm64` or `edgemason-agent-armv6`):
    ```bash
    ssh <user>@<pi-ip>
    sudo install -m 0755 ~/edgemason-agent-arm64 /usr/local/bin/edgemason-agent
+   # Or for Pi Zero / 1:
+   # sudo install -m 0755 ~/edgemason-agent-armv6 /usr/local/bin/edgemason-agent
    ```
 
 6. (Optional) Check the Pi environment:
@@ -158,7 +162,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 ## Run a Job
 
 1. Refresh the web app (`http://localhost:3000`); your paired Pi appears under **Devices**.
-2. Go to **New Job**, select your Pi, upload your `.onnx` model and `.zip` dataset, set your latency (`ms`), memory (`MB`), and accuracy-drop limits, and submit.
+2. Click **Start a job**, select your Pi, upload your `.onnx` model and `.zip` dataset, set your latency (`ms`), memory (`MB`), and accuracy-drop limits, and submit.
 3. The server validates the dataset, runs baseline evaluation + sensitivity scan, quantizes candidates, and dispatches them to the Pi. Once the Pi finishes measuring, the job page shows the winning candidate (or `no_fit` if none met your limits).
 
 ### Dataset ZIP Format
@@ -242,7 +246,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
   cd web && npm run lint && npm run build
   ```
 
-GitHub Actions CI runs these same checks automatically on every push and pull request.
+GitHub Actions CI runs the server tests and the agent vet, tests, and `arm64`/`armv6` builds on every push and pull request; `web` lint and build must be run locally.
 
 ## Health Checks
 
