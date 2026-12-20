@@ -209,3 +209,43 @@ def test_f9_setup_logging_idempotent_uvicorn_and_text_format(
 
     # Restore JSON formatter for other tests.
     setup_logging(cfg)
+
+
+def test_f10_duplicate_context_id_not_duplicated_as_field() -> None:
+    from app.logs import job_id_var, log_event, request_id_var
+
+    t_req = request_id_var.set("req-123")
+    t_job = job_id_var.set(42)
+    try:
+        _, same = _format_one(
+            lambda log: log_event(
+                log,
+                logging.INFO,
+                "job_finished",
+                "done",
+                request_id="req-123",
+                job_id=42,
+            )
+        )
+        assert same["request_id"] == "req-123"
+        assert same["job_id"] == 42
+        assert "field_request_id" not in same
+        assert "field_job_id" not in same
+
+        _, diff = _format_one(
+            lambda log: log_event(
+                log,
+                logging.INFO,
+                "job_finished",
+                "done",
+                request_id="other-req",
+                job_id=99,
+            )
+        )
+        assert diff["request_id"] == "req-123"
+        assert diff["job_id"] == 42
+        assert diff["field_request_id"] == "other-req"
+        assert diff["field_job_id"] == 99
+    finally:
+        job_id_var.reset(t_job)
+        request_id_var.reset(t_req)

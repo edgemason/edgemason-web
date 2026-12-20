@@ -215,9 +215,11 @@ async def pair_device(
             except ProblemError:
                 raise
             except Exception:
-                import logging
-
-                logging.getLogger("app.ratelimit").exception("rate limiter error rule=pair_global")
+                logging.getLogger("app.ratelimit").exception(
+                    "Rate limiter error rule=%s",
+                    "pair_global",
+                    extra={"event": "rate_limiter_error", "fields": {"rule": "pair_global"}},
+                )
 
     now = datetime.now(UTC)
     normalized = normalize_user_code(body.user_code)

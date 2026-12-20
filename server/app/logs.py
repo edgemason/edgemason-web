@@ -51,6 +51,8 @@ class JsonFormatter(logging.Formatter):
             fields = getattr(record, "fields", None)
             if isinstance(fields, dict):
                 for k, v in fields.items():
+                    if k in ("request_id", "job_id") and k in payload and payload[k] == v:
+                        continue
                     key = f"field_{k}" if (k in _ALWAYS_RESERVED or k in payload) else k
                     payload[key] = v
 

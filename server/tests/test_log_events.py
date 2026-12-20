@@ -605,3 +605,27 @@ async def test_p1_no_personal_data_in_logs(
     assert device_code not in all_text
     assert device_token not in all_text
     assert not re.search(r"\btk_[A-Za-z0-9_-]+", all_text)
+
+
+@pytest.mark.asyncio
+async def test_v15_pair_global_limiter_error_logged(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_auth_user(app_instance, "alice_v15")
+    limiter = app_instance.state.rate_limiter
+    orig_peek = limiter.peek
+
+    def _boom_on_global(key: str, limit: int, window_s: int):
+        if "pair_global" in key:
+            raise RuntimeError("limiter exploded")
+        return orig_peek(key, limit, window_s)
+
+    monkeypatch.setattr(limiter, "peek", _boom_on_global)
+    capture_json_logs.clear()
+
+    resp = await client.post("/api/v1/pair", json={"user_code": "ZZZZ-9999"})
+    assert resp.status_code == 404
+    errs = capture_json_logs.events("rate_limiter_error")
+    assert len(errs) == 1
+    assert errs[0]["rule"] == "pair_global"
+    assert errs[0]["exc"]["type"] == "RuntimeError"
