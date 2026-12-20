@@ -16,6 +16,7 @@ import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 
 from app.config import get_settings
+from app.logs import log_event
 from app.optimizer.calibration import prepare_calibration_cache
 from app.optimizer.evaluate import measure_accuracy
 
@@ -129,10 +130,14 @@ def _score_sequential(
         try:
             results[idx] = score_fn(ctx, idx, node_name)
         except Exception as exc:
-            logger.warning(
-                "Sensitivity scoring failed for layer %s (%s); recording 0.0",
-                node_name,
-                type(exc).__name__,
+            err_type = type(exc).__name__
+            log_event(
+                logger,
+                logging.WARNING,
+                "scan_layer_failed",
+                f"Sensitivity scoring failed for layer {node_name} ({err_type}); recording 0.0",
+                layer=node_name,
+                error_type=err_type,
             )
             results[idx] = 0.0
             failed_nodes.append(node_name)
@@ -175,10 +180,14 @@ def _run_pool_attempt(
                     broke = True
                     break
                 except Exception as exc:
-                    logger.warning(
-                        "Sensitivity scoring failed for layer %s (%s); recording 0.0",
-                        node_name,
-                        type(exc).__name__,
+                    err_type = type(exc).__name__
+                    log_event(
+                        logger,
+                        logging.WARNING,
+                        "scan_layer_failed",
+                        f"Sensitivity scoring failed for layer {node_name} ({err_type}); recording 0.0",
+                        layer=node_name,
+                        error_type=err_type,
                     )
                     results[idx] = 0.0
                     failed_nodes.append(node_name)
@@ -219,12 +228,16 @@ def run_sensitivity_scan(
     all_names = [name for name, _ in nodes]
     threads = 0 if w == 1 else max(1, cpu_count // w)
 
-    logger.info(
-        "Starting sensitivity scan: layers=%d workers=%d intra_op_threads=%d start_method=%s",
-        len(nodes),
-        w,
-        threads,
-        "in-process" if w == 1 else "spawn",
+    start_method = "in-process" if w == 1 else "spawn"
+    log_event(
+        logger,
+        logging.INFO,
+        "scan_started",
+        f"Starting sensitivity scan: layers={len(nodes)} workers={w} intra_op_threads={threads} start_method={start_method}",
+        layers=len(nodes),
+        workers=w,
+        intra_op_threads=threads,
+        start_method=start_method,
     )
 
     own_cache = calibration_cache is None
@@ -274,10 +287,14 @@ def run_sensitivity_scan(
                 used_retry = True
                 w2 = max(1, w // 2)
                 threads2 = max(1, cpu_count // w2)
-                logger.warning(
-                    "sensitivity scan worker pool broke; retrying %d layers with %d workers",
-                    len(missing),
-                    w2,
+                log_event(
+                    logger,
+                    logging.WARNING,
+                    "scan_pool_broken",
+                    f"sensitivity scan worker pool broke; retrying {len(missing)} layers with {w2} workers",
+                    missing_layers=len(missing),
+                    action="retry",
+                    workers=w2,
                 )
                 ctx2 = ScanContext(
                     model_path=model_path,
@@ -294,9 +311,14 @@ def run_sensitivity_scan(
                 still_missing = [i for i in missing if i not in results]
                 if broke2 and still_missing:
                     used_fallback = True
-                    logger.warning(
-                        "sensitivity scan worker pool broke twice; finishing %d layers sequentially",
-                        len(still_missing),
+                    log_event(
+                        logger,
+                        logging.WARNING,
+                        "scan_pool_broken",
+                        f"sensitivity scan worker pool broke twice; finishing {len(still_missing)} layers sequentially",
+                        missing_layers=len(still_missing),
+                        action="sequential",
+                        workers=1,
                     )
                     ctx_seq = ScanContext(
                         model_path=model_path,
@@ -325,17 +347,24 @@ def run_sensitivity_scan(
     ]
     output.sort(key=lambda r: (-r["sensitivity"], r["node"]))
 
+    duration_s = round(time.perf_counter() - t0, 3)
     if failed_nodes:
-        logger.warning(
-            "Sensitivity scan had %d failed layer(s): %s",
-            len(failed_nodes),
-            ", ".join(failed_nodes),
+        log_event(
+            logger,
+            logging.WARNING,
+            "scan_failed_layers",
+            f"Sensitivity scan had {len(failed_nodes)} failed layer(s): {', '.join(failed_nodes)}",
+            count=len(failed_nodes),
+            layers=list(failed_nodes),
         )
-    logger.info(
-        "Finished sensitivity scan in %.3fs (failed=%d, retry=%s, fallback=%s)",
-        time.perf_counter() - t0,
-        len(failed_nodes),
-        used_retry,
-        used_fallback,
+    log_event(
+        logger,
+        logging.INFO,
+        "scan_finished",
+        f"Finished sensitivity scan in {duration_s:.3f}s (failed={len(failed_nodes)}, retry={used_retry}, fallback={used_fallback})",
+        duration_s=duration_s,
+        failed_layers=len(failed_nodes),
+        retry=used_retry,
+        fallback=used_fallback,
     )
     return output

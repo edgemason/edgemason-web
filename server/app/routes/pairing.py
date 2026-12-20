@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+import logging
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
@@ -8,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Device, DeviceCode
 from app.ratelimit import check, client_ip, global_key, ip_key, record, user_key
 from app.ratelimit.log import log_block
@@ -21,10 +23,9 @@ from app.security import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["pairing"])
+logger = logging.getLogger(__name__)
 
-CODE_TTL_SECONDS = 600
-POLL_INTERVAL_SECONDS = 5
-SLOW_DOWN_WINDOW_SECONDS = 2
+SLOW_DOWN_WINDOW_SECONDS = 2  # RFC 8628 polling contract
 
 
 class DeviceTokenRequest(BaseModel):
@@ -59,7 +60,7 @@ async def create_device_code(
         )
 
     now = datetime.now(UTC)
-    expires_at = now + timedelta(seconds=CODE_TTL_SECONDS)
+    expires_at = now + timedelta(seconds=cfg.pair_code_ttl_s)
 
     user_code = generate_user_code()
     raw_device_code = generate_device_code()
@@ -74,13 +75,13 @@ async def create_device_code(
     db.add(row)
     await db.commit()
 
-    base_url = request.app.state.settings.public_base_url
+    base_url = cfg.web_base_url
     return {
         "user_code": user_code,
         "device_code": raw_device_code,
         "verification_uri": f"{base_url}/pair",
-        "interval": POLL_INTERVAL_SECONDS,
-        "expires_in": CODE_TTL_SECONDS,
+        "interval": cfg.pair_poll_interval_s,
+        "expires_in": cfg.pair_code_ttl_s,
     }
 
 
@@ -150,6 +151,14 @@ async def exchange_device_token(
     row.status = "redeemed"
     await db.commit()
     await db.refresh(device)
+    log_event(
+        logger,
+        logging.INFO,
+        "device_paired",
+        "Device paired",
+        user_id=device.owner_id,
+        device_id=device.id,
+    )
 
     return {
         "device_token": raw_token,
@@ -206,9 +215,11 @@ async def pair_device(
             except ProblemError:
                 raise
             except Exception:
-                import logging
-
-                logging.getLogger("app.ratelimit").exception("rate limiter error rule=pair_global")
+                logging.getLogger("app.ratelimit").exception(
+                    "Rate limiter error rule=%s",
+                    "pair_global",
+                    extra={"event": "rate_limiter_error", "fields": {"rule": "pair_global"}},
+                )
 
     now = datetime.now(UTC)
     normalized = normalize_user_code(body.user_code)

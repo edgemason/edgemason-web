@@ -1,5 +1,7 @@
 from collections.abc import AsyncIterator
+import io
 import json
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -73,7 +75,7 @@ async def app_instance(tmp_path: Path):
     base_settings = get_settings()
     settings = Settings(
         database_url=base_settings.database_url,
-        public_base_url="http://testserver",
+        web_base_url="http://testserver",
         schema_path=base_settings.schema_path,
         artifact_dir=tmp_path / "artifacts",
         clerk_secret_key=base_settings.clerk_secret_key or "test_secret_placeholder",
@@ -147,6 +149,59 @@ async def client_from(app_instance):
     finally:
         for ac in clients:
             await ac.aclose()
+
+
+class LogCapture:
+    def __init__(self, stream: io.StringIO) -> None:
+        self.stream = stream
+
+    @property
+    def raw_lines(self) -> list[str]:
+        return [line for line in self.stream.getvalue().splitlines() if line.strip()]
+
+    @property
+    def records(self) -> list[dict]:
+        return [json.loads(line) for line in self.raw_lines]
+
+    def events(self, name: str) -> list[dict]:
+        return [r for r in self.records if r.get("event") == name]
+
+    def clear(self) -> None:
+        self.stream.seek(0)
+        self.stream.truncate(0)
+
+
+@pytest.fixture
+def capture_json_logs() -> LogCapture:
+    from app.logs import JsonFormatter
+
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(JsonFormatter())
+    root = logging.getLogger()
+    prev_level = root.level
+    if root.level == logging.NOTSET or root.level > logging.INFO:
+        root.setLevel(logging.INFO)
+    orig_call_handlers = logging.Logger.callHandlers
+
+    def _wrapped_call_handlers(self: logging.Logger, record: logging.LogRecord) -> None:
+        orig_call_handlers(self, record)
+        c: logging.Logger | None = self
+        while c is not None:
+            if c is root:
+                if root.level == logging.NOTSET or record.levelno >= root.level:
+                    handler.emit(record)
+                break
+            if not c.propagate:
+                break
+            c = c.parent
+
+    logging.Logger.callHandlers = _wrapped_call_handlers  # type: ignore[method-assign]
+    try:
+        yield LogCapture(stream)
+    finally:
+        logging.Logger.callHandlers = orig_call_handlers  # type: ignore[method-assign]
+        root.setLevel(prev_level)
 
 
 async def pair_device(client: AsyncClient, user_handle: str) -> tuple[int, str]:

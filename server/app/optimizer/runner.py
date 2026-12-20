@@ -6,6 +6,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.logs import job_id_var
 from app.models import Job, JobCandidate, Report
 from app.optimizer.calibration import prepare_calibration_cache
 from app.optimizer.dataset import (
@@ -16,6 +17,7 @@ from app.optimizer.dataset import (
 from app.optimizer.evaluate import measure_top1_top5
 from app.optimizer.gate import gate_candidate
 from app.optimizer.inputs import save_samples_cache
+from app.optimizer.job_events import log_job_finished
 from app.optimizer.quantize import (
     EXECUTION_ORDER,
     MENU,
@@ -28,7 +30,7 @@ from app.storage import job_artifact_path, safe_unlink
 
 # Progress is counted in steps: 3 steps before candidates (dataset validation,
 # baseline accuracy, sensitivity scan), then one step per candidate in MENU.
-PROGRESS_STAGES_BEFORE_CANDIDATES = 3
+PROGRESS_STAGES_BEFORE_CANDIDATES = 3  # fixed stages: dataset validation, baseline fp32, sensitivity scan
 
 
 async def _is_cancelled(session_maker: async_sessionmaker[AsyncSession], job_id: int) -> bool:
@@ -101,10 +103,11 @@ async def run_job(
     await_device: bool = True,
 ) -> None:
     dataset_path_to_clean: str | None = None
+    token = job_id_var.set(job_id)
     try:
         async with session_maker() as db:
             job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
-            if job is None or job.status == "cancelled":
+            if job is None or job.status in ("cancelled", "succeeded", "no_fit", "failed"):
                 return
             dataset_path_to_clean = job.dataset_path
             model_path = Path(job.model_path)
@@ -127,7 +130,11 @@ async def run_job(
                 job.status = "failed"
                 job.failure_reason = "Dataset file missing on disk"
                 job.finished_at = datetime.now(UTC)
+                cands = (
+                    await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+                ).scalars().all()
                 await db.commit()
+                log_job_finished(job, cands)
             return
 
         # 1. Layer 3 dataset validation
@@ -142,7 +149,11 @@ async def run_job(
                 job.failure_reason = str(exc)
                 job.progress_label = "dataset validation failed"
                 job.finished_at = datetime.now(UTC)
+                cands = (
+                    await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+                ).scalars().all()
                 await db.commit()
+                log_job_finished(job, cands)
             return
 
         if await _is_cancelled(session_maker, job_id):
@@ -346,12 +357,16 @@ async def run_job(
                 await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
             ).scalars().all()
             if await_device:
+                became_final = False
                 if any(c.status == "pending" for c in cands):
                     job.status = "running"
                     job.progress_label = "waiting for device measurement"
                 else:
                     select_winner(job, list(cands))
+                    became_final = True
                 await db.commit()
+                if became_final:
+                    log_job_finished(job, cands)
                 return
 
             completed = [c for c in cands if c.status == "completed"]
@@ -377,6 +392,7 @@ async def run_job(
             job.progress_current = job.progress_total
             job.finished_at = datetime.now(UTC)
             await db.commit()
+            log_job_finished(job, cands)
     except Exception as exc:
         async with session_maker() as db:
             job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
@@ -384,7 +400,11 @@ async def run_job(
                 job.status = "failed"
                 job.failure_reason = str(exc)
                 job.finished_at = datetime.now(UTC)
+                cands = (
+                    await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+                ).scalars().all()
                 await db.commit()
+                log_job_finished(job, cands)
     finally:
         safe_unlink(dataset_path_to_clean)
         async with session_maker() as db:
@@ -392,3 +412,4 @@ async def run_job(
             if job is not None:
                 job.dataset_path = None
                 await db.commit()
+        job_id_var.reset(token)

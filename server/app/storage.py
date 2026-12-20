@@ -8,7 +8,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 
 from app.errors import ProblemError
 
-CHUNK_SIZE = 1024 * 1024  # 1 MiB
+CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming buffer for bounded memory during uploads
 
 
 def ensure_artifact_dirs(artifact_dir: Path) -> None:

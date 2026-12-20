@@ -9,7 +9,7 @@ import onnx
 from onnxruntime.quantization import CalibrationDataReader
 from PIL import Image
 
-VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255")
+VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255")  # supported image normalization modes
 # Modes for ImageNet-pretrained checkpoints, which are evaluated with resize + center crop.
 _CENTER_CROP_MODES = frozenset({"imagenet_meanstd", "symmetric", "caffe", "raw_0_255"})
 # Keras/Caffe "caffe" mode: BGR channel order, per-channel mean subtraction on the 0-255 scale.

@@ -35,9 +35,10 @@ async def run_worker_loop(
     session_maker: async_sessionmaker[AsyncSession],
     artifact_dir: Path,
     wakeup_event: asyncio.Event,
+    unused_upload_ttl_hours: int = 24,
 ) -> None:
     ensure_artifact_dirs(artifact_dir)
-    sweep_stale_tmp(artifact_dir, max_age_hours=24)
+    sweep_stale_tmp(artifact_dir, max_age_hours=unused_upload_ttl_hours)
 
     while True:
         try:
@@ -48,10 +49,10 @@ async def run_worker_loop(
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("Unexpected error in optimizer worker loop")
+            logger.exception("Unexpected error in optimizer worker loop", extra={"event": "worker_crash"})
 
         wakeup_event.clear()
         try:
-            await asyncio.wait_for(wakeup_event.wait(), timeout=0.5)
+            await asyncio.wait_for(wakeup_event.wait(), timeout=0.5)  # fast fallback poll if wakeup is missed
         except TimeoutError:
             pass

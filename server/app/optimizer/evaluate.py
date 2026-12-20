@@ -3,7 +3,7 @@ from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 
-TOP_K = 5
+TOP_K = 5  # top-5 accuracy metric contract
 
 
 def measure_top1_top5(

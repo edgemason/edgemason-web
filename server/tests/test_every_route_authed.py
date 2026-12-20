@@ -5,6 +5,7 @@ from app.main import create_app
 
 ALLOWLIST_PATHS = {
     "/healthz",
+    "/livez",
     # Pi device-code / device-token endpoints
     "/api/v1/device/code",
     "/api/v1/device/token",

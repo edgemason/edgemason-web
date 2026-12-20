@@ -1,10 +1,13 @@
 from dataclasses import dataclass, field
 from ipaddress import IPv4Network, IPv6Network, ip_network
 import logging
+import math
 import os
 from pathlib import Path
 
 from dotenv import load_dotenv
+
+from app.logs import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +38,7 @@ def _parse_csv(raw: str | None) -> list[str] | None:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    public_base_url: str
+    web_base_url: str
     schema_path: Path
     artifact_dir: Path
     clerk_secret_key: str = field(default="", repr=False)
@@ -52,14 +55,25 @@ class Settings:
     rl_pair_failed_global_per_min: int = 100
     rl_work_per_min: int = 6
     rl_uploads_per_day: int = 15
+    rl_healthz_per_min: int = 60
     quota_unused_uploads: int = 2
     quota_active_jobs: int = 2
     quota_jobs_per_day: int = 15
+    max_model_upload_bytes: int = 500 * 1024 * 1024
+    max_dataset_upload_bytes: int = 2048 * 1024 * 1024
+    multipart_overhead_bytes: int = 1 * 1024 * 1024
+    healthz_db_timeout_s: float = 2.0
+    pair_code_ttl_s: int = 600
+    pair_poll_interval_s: int = 5
+    max_report_bytes: int = 64 * 1024
+    unused_upload_ttl_hours: int = 24
+    log_format: str = "json"
+    log_level: str = "INFO"
 
     def __str__(self) -> str:
         return (
             f"Settings(database_url={self.database_url!r}, "
-            f"public_base_url={self.public_base_url!r}, "
+            f"web_base_url={self.web_base_url!r}, "
             f"clerk_secret_key={_mask_secret(self.clerk_secret_key)!r}, "
             f"clerk_frontend_api={self.clerk_frontend_api!r})"
         )
@@ -83,10 +97,26 @@ def _parse_scan_workers(raw: str | None) -> int | None:
     try:
         val = int(stripped)
     except ValueError:
-        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r; falling back to default", raw)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r}; falling back to default",
+            setting="EDGEMASON_SCAN_WORKERS",
+            fallback="default",
+            value=str(raw)[:50],
+        )
         return None
     if val < 1:
-        logger.warning("Invalid EDGEMASON_SCAN_WORKERS=%r (< 1); falling back to default", raw)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r} (< 1); falling back to default",
+            setting="EDGEMASON_SCAN_WORKERS",
+            fallback="default",
+            value=str(raw)[:50],
+        )
         return None
     return val
 
@@ -99,7 +129,15 @@ def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
         return True
     if val in ("false", "0", "no"):
         return False
-    logger.warning("Invalid %s=%r; falling back to %s", name, raw, default)
+    log_event(
+        logger,
+        logging.WARNING,
+        "config_invalid",
+        f"Invalid {name}={raw!r}; falling back to {default}",
+        setting=name,
+        fallback=default,
+        value=str(raw)[:50],
+    )
     return default
 
 
@@ -109,10 +147,26 @@ def _parse_pos_int(name: str, raw: str | None, default: int) -> int:
     try:
         val = int(raw.strip())
     except ValueError:
-        logger.warning("Invalid %s=%r; falling back to %d", name, raw, default)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r}; falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
         return default
     if val < 1:
-        logger.warning("Invalid %s=%r (< 1); falling back to %d", name, raw, default)
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r} (< 1); falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
         return default
     return val
 
@@ -128,8 +182,99 @@ def _parse_trusted_proxies(raw: str | None) -> tuple[IPv4Network | IPv6Network, 
         try:
             nets.append(ip_network(item, strict=False))
         except ValueError:
-            logger.warning("Invalid EDGEMASON_TRUSTED_PROXIES entry %r; ignoring", item)
+            log_event(
+                logger,
+                logging.WARNING,
+                "config_invalid",
+                f"Invalid EDGEMASON_TRUSTED_PROXIES entry {item!r}; ignoring",
+                setting="EDGEMASON_TRUSTED_PROXIES",
+                fallback="ignore",
+                value=item[:50],
+            )
     return tuple(nets)
+
+
+def _parse_choice(name: str, raw: str | None, valid: tuple[str, ...], default: str) -> str:
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    for opt in valid:
+        if val == opt.lower():
+            return opt
+    log_event(
+        logger,
+        logging.WARNING,
+        "config_invalid",
+        f"Invalid {name}={raw[:50]!r}; falling back to {default}",
+        setting=name,
+        fallback=default,
+    )
+    return default
+
+
+def _parse_pos_float(name: str, raw: str | None, default: float) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw.strip())
+    except ValueError:
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r}; falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
+        return default
+    if not math.isfinite(val) or val <= 0:
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"Invalid {name}={raw!r} (<= 0); falling back to {default}",
+            setting=name,
+            fallback=default,
+            value=str(raw)[:50],
+        )
+        return default
+    return val
+
+
+def _parse_pair_poll_interval(raw: str | None, default: int = 5) -> int:
+    val = _parse_pos_int("EDGEMASON_PAIR_POLL_INTERVAL_S", raw, default)
+    if val < 3:
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            f"EDGEMASON_PAIR_POLL_INTERVAL_S={val} (< 3s minimum); falling back to {default}",
+            setting="EDGEMASON_PAIR_POLL_INTERVAL_S",
+            fallback=default,
+            value=str(val),
+        )
+        return default
+    return val
+
+
+def _resolve_web_base_url() -> str:
+    web_raw = os.environ.get("WEB_BASE_URL", "").strip().rstrip("/")
+    pub_raw = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if pub_raw:
+        log_event(
+            logger,
+            logging.WARNING,
+            "config_invalid",
+            "PUBLIC_BASE_URL is deprecated, rename to WEB_BASE_URL",
+            setting="PUBLIC_BASE_URL",
+            fallback="WEB_BASE_URL",
+        )
+    if web_raw:
+        return web_raw
+    if pub_raw:
+        return pub_raw
+    return "http://localhost:3000"
 
 
 def get_settings() -> Settings:
@@ -138,7 +283,7 @@ def get_settings() -> Settings:
             "DATABASE_URL",
             "postgresql+asyncpg://edgemason:edgemason@localhost:5433/edgemason",
         ),
-        public_base_url=os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/"),
+        web_base_url=_resolve_web_base_url(),
         schema_path=Path(os.environ.get("CAPABILITY_SCHEMA_PATH", str(DEFAULT_SCHEMA_PATH))),
         artifact_dir=_resolve_artifact_dir(os.environ.get("ARTIFACT_DIR")),
         clerk_secret_key=os.environ.get("CLERK_SECRET_KEY", "").strip(),
@@ -169,6 +314,9 @@ def get_settings() -> Settings:
         rl_uploads_per_day=_parse_pos_int(
             "EDGEMASON_RL_UPLOADS_PER_DAY", os.environ.get("EDGEMASON_RL_UPLOADS_PER_DAY"), 15
         ),
+        rl_healthz_per_min=_parse_pos_int(
+            "EDGEMASON_RL_HEALTHZ_PER_MIN", os.environ.get("EDGEMASON_RL_HEALTHZ_PER_MIN"), 60
+        ),
         quota_unused_uploads=_parse_pos_int(
             "EDGEMASON_QUOTA_UNUSED_UPLOADS", os.environ.get("EDGEMASON_QUOTA_UNUSED_UPLOADS"), 2
         ),
@@ -177,5 +325,43 @@ def get_settings() -> Settings:
         ),
         quota_jobs_per_day=_parse_pos_int(
             "EDGEMASON_QUOTA_JOBS_PER_DAY", os.environ.get("EDGEMASON_QUOTA_JOBS_PER_DAY"), 15
+        ),
+        max_model_upload_bytes=_parse_pos_int(
+            "EDGEMASON_MAX_MODEL_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_MODEL_UPLOAD_MB"), 500
+        )
+        * 1024
+        * 1024,
+        max_dataset_upload_bytes=_parse_pos_int(
+            "EDGEMASON_MAX_DATASET_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_DATASET_UPLOAD_MB"), 2048
+        )
+        * 1024
+        * 1024,
+        multipart_overhead_bytes=_parse_pos_int(
+            "EDGEMASON_MULTIPART_OVERHEAD_MB", os.environ.get("EDGEMASON_MULTIPART_OVERHEAD_MB"), 1
+        )
+        * 1024
+        * 1024,
+        healthz_db_timeout_s=_parse_pos_float(
+            "EDGEMASON_HEALTHZ_DB_TIMEOUT_S", os.environ.get("EDGEMASON_HEALTHZ_DB_TIMEOUT_S"), 2.0
+        ),
+        pair_code_ttl_s=_parse_pos_int(
+            "EDGEMASON_PAIR_CODE_TTL_S", os.environ.get("EDGEMASON_PAIR_CODE_TTL_S"), 600
+        ),
+        pair_poll_interval_s=_parse_pair_poll_interval(os.environ.get("EDGEMASON_PAIR_POLL_INTERVAL_S")),
+        max_report_bytes=_parse_pos_int(
+            "EDGEMASON_MAX_REPORT_KB", os.environ.get("EDGEMASON_MAX_REPORT_KB"), 64
+        )
+        * 1024,
+        unused_upload_ttl_hours=_parse_pos_int(
+            "EDGEMASON_UNUSED_UPLOAD_TTL_HOURS", os.environ.get("EDGEMASON_UNUSED_UPLOAD_TTL_HOURS"), 24
+        ),
+        log_format=_parse_choice(
+            "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"
+        ),
+        log_level=_parse_choice(
+            "EDGEMASON_LOG_LEVEL",
+            os.environ.get("EDGEMASON_LOG_LEVEL"),
+            ("DEBUG", "INFO", "WARNING", "ERROR"),
+            "INFO",
         ),
     )

@@ -14,16 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Artifact, User
 from app.ratelimit import check, user_key
 from app.storage import safe_unlink, stream_upload_to_tmp
 
 router = APIRouter(prefix="/api/v1/uploads", tags=["uploads"])
 logger = logging.getLogger(__name__)
-
-MAX_MODEL_BYTES = 500 * 1024 * 1024
-MAX_DATASET_BYTES = 2 * 1024 * 1024 * 1024
-MULTIPART_OVERHEAD_BYTES = 1024 * 1024
 
 
 def upload_gate(kind: str):
@@ -42,15 +39,14 @@ def upload_gate(kind: str):
         if content_length < 0:
             raise ProblemError(400, "invalid_content_length", "Invalid Content-Length header")
 
-        cap = MAX_MODEL_BYTES if kind == "model" else MAX_DATASET_BYTES
-        if content_length > cap + MULTIPART_OVERHEAD_BYTES:
+        cfg = request.app.state.settings
+        cap = cfg.max_model_upload_bytes if kind == "model" else cfg.max_dataset_upload_bytes
+        if content_length > cap + cfg.multipart_overhead_bytes:
             raise ProblemError(
                 413,
                 "payload_too_large",
                 f"Upload exceeds maximum allowed size of {cap} bytes",
             )
-
-        cfg = request.app.state.settings
         inflight: dict[tuple[int, str], int] = request.app.state.upload_inflight
         inflight_lock: asyncio.Lock = request.app.state.upload_inflight_lock
         reserved = False
@@ -83,7 +79,7 @@ def upload_gate(kind: str):
                     )
 
                 await db.execute(select(User.id).where(User.id == user.id).with_for_update())
-                cutoff = datetime.now(UTC) - timedelta(hours=24)
+                cutoff = datetime.now(UTC) - timedelta(hours=cfg.unused_upload_ttl_hours)
                 stored = list(
                     (
                         await db.execute(
@@ -116,13 +112,26 @@ def upload_gate(kind: str):
                 await db.commit()
 
                 if to_unlink:
-                    user_hash = hashlib.sha256(str(user.id).encode("utf-8")).hexdigest()[:12]
                     for path in to_unlink:
                         try:
                             path.unlink(missing_ok=True)
                         except OSError as exc:
-                            logger.warning("Failed to delete replaced upload %s: %s", path.name, exc)
-                        logger.info("upload_replaced kind=%s user=%s", kind, user_hash)
+                            log_event(
+                                logger,
+                                logging.WARNING,
+                                "upload_unlink_failed",
+                                f"Failed to delete replaced upload {path.name}: {exc}",
+                                kind=kind,
+                                file=path.name,
+                            )
+                        log_event(
+                            logger,
+                            logging.INFO,
+                            "upload_replaced",
+                            "Replaced oldest unused upload",
+                            kind=kind,
+                            user_id=user.id,
+                        )
 
                 inflight[(user.id, kind)] = in_flight_count + 1
                 reserved = True
@@ -241,8 +250,10 @@ async def upload_model(
     if file is None or not hasattr(file, "read"):
         raise ProblemError(400, "missing_file", "Multipart field 'file' is required")
 
-    artifact_dir = request.app.state.settings.artifact_dir
-    tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".onnx", MAX_MODEL_BYTES)
+    cfg = request.app.state.settings
+    tmp_path, size_bytes = await stream_upload_to_tmp(
+        cfg.artifact_dir, file, ".onnx", cfg.max_model_upload_bytes
+    )
 
     try:
         await asyncio.to_thread(_validate_onnx_file, tmp_path, file.filename)
@@ -277,8 +288,10 @@ async def upload_dataset(
     if file is None or not hasattr(file, "read"):
         raise ProblemError(400, "missing_file", "Multipart field 'file' is required")
 
-    artifact_dir = request.app.state.settings.artifact_dir
-    tmp_path, size_bytes = await stream_upload_to_tmp(artifact_dir, file, ".zip", MAX_DATASET_BYTES)
+    cfg = request.app.state.settings
+    tmp_path, size_bytes = await stream_upload_to_tmp(
+        cfg.artifact_dir, file, ".zip", cfg.max_dataset_upload_bytes
+    )
 
     try:
         await asyncio.to_thread(_validate_dataset_zip, tmp_path)

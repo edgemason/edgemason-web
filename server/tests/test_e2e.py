@@ -36,7 +36,7 @@ async def test_e2e_pair_report_and_dashboard(
 
     health_resp = await client.get("/healthz")
     assert health_resp.status_code == 200
-    assert health_resp.json() == {"status": "ok"}
+    assert health_resp.json()["status"] == "ok"
 
     detail_resp = await client.get(f"/api/v1/devices/{device_id}")
     assert detail_resp.status_code == 200
