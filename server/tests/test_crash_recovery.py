@@ -1118,3 +1118,260 @@ async def test_s11_final_job_with_leftover_dataset_cleaned_by_recovery(
         job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
         assert job.dataset_path is None
         assert not ds_path.exists()
+
+
+def _make_job(status: str = "running", dataset_path: str | None = None) -> Job:
+    return Job(
+        id=1,
+        owner_id=1,
+        device_id=1,
+        model_path="/tmp/m.onnx",
+        dataset_path=dataset_path,
+        limit_latency_ms=25,
+        limit_memory_mb=500,
+        limit_accuracy_drop=0.05,
+        status=status,
+    )
+
+
+def test_a1_benchmark_silent_threshold() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    job = _make_job("running")
+    c_19 = JobCandidate(
+        job_id=1,
+        recipe="fp32",
+        status="running",
+        artifact_path="/tmp/fp32.onnx",
+        benchmark_started_at=now - timedelta(minutes=19),
+    )
+    assert compute_device_alert(now, job, [c_19], now - timedelta(minutes=19), []) is None
+
+    c_21 = JobCandidate(
+        job_id=1,
+        recipe="fp32",
+        status="running",
+        artifact_path="/tmp/fp32.onnx",
+        benchmark_started_at=now - timedelta(minutes=21),
+    )
+    alert = compute_device_alert(now, job, [c_21], now - timedelta(minutes=21), [])
+    assert alert == {"kind": "benchmark_silent", "silent_for_s": 21 * 60}
+
+
+def test_a2_device_offline_threshold_and_never_seen() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    job = _make_job("running")
+    waiting = JobCandidate(
+        job_id=1,
+        recipe="fp32",
+        status="pending",
+        artifact_path="/tmp/fp32.onnx",
+    )
+    assert compute_device_alert(now, job, [waiting], now - timedelta(minutes=2), []) is None
+
+    a_4m = compute_device_alert(now, job, [waiting], now - timedelta(minutes=4), [])
+    assert a_4m == {"kind": "device_offline", "silent_for_s": 4 * 60}
+
+    a_never = compute_device_alert(now, job, [waiting], None, [])
+    assert a_never == {"kind": "device_offline", "silent_for_s": None}
+
+
+def test_a3_busy_with_other_job_including_cancelled_suppresses_offline() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    job = _make_job("running")
+    waiting = JobCandidate(job_id=1, recipe="fp32", status="pending", artifact_path="/tmp/fp32.onnx")
+    other_running = JobCandidate(
+        job_id=2,
+        recipe="fp32",
+        status="running",
+        artifact_path="/tmp/other.onnx",
+        benchmark_started_at=now - timedelta(minutes=10),
+    )
+    assert (
+        compute_device_alert(now, job, [waiting], now - timedelta(minutes=10), [other_running])
+        is None
+    )
+
+
+def test_a4_other_benchmark_over_20m_shows_device_offline() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    job = _make_job("running")
+    waiting = JobCandidate(job_id=1, recipe="fp32", status="pending", artifact_path="/tmp/fp32.onnx")
+    other_stale = JobCandidate(
+        job_id=2,
+        recipe="fp32",
+        status="running",
+        artifact_path="/tmp/other.onnx",
+        benchmark_started_at=now - timedelta(minutes=25),
+    )
+    alert = compute_device_alert(now, job, [waiting], now - timedelta(minutes=25), [other_stale])
+    assert alert == {"kind": "device_offline", "silent_for_s": 25 * 60}
+
+
+def test_a5_server_still_building_never_alerts() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    job = _make_job("running", dataset_path="/tmp/ds.zip")
+    building = JobCandidate(job_id=1, recipe="fp32", status="running", artifact_path=None)
+    assert compute_device_alert(now, job, [building], now - timedelta(hours=5), []) is None
+
+
+def test_a6_pending_or_final_job_never_alerts() -> None:
+    from datetime import timedelta
+    from app.routes.jobs import compute_device_alert
+
+    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=UTC)
+    waiting = JobCandidate(job_id=1, recipe="fp32", status="pending", artifact_path="/tmp/fp32.onnx")
+    for status in ("pending", "succeeded", "no_fit", "failed", "cancelled"):
+        assert compute_device_alert(now, _make_job(status), [waiting], None, []) is None
+
+
+@pytest.mark.asyncio
+async def test_a7_endpoint_returns_device_alert_respects_env_and_changes_no_row(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+    from datetime import timedelta
+    from app.config import get_settings
+    from app.models import Device
+
+    device_id, _, job_id = await _setup_toy_job(client, "alice_a7")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    monkeypatch.setenv("EDGEMASON_BENCHMARK_SILENT_AFTER_MIN", "1")
+    monkeypatch.setenv("EDGEMASON_DEVICE_OFFLINE_AFTER_MIN", "1")
+    cfg = get_settings()
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        benchmark_silent_after_min=cfg.benchmark_silent_after_min,
+        device_offline_after_min=cfg.device_offline_after_min,
+    )
+
+    async with app_instance.state.session_maker() as db:
+        dev = (await db.execute(select(Device).where(Device.id == device_id))).scalar_one()
+        dev.last_seen_at = datetime.now(UTC) - timedelta(minutes=2)
+        await db.commit()
+
+    resp = await client.get(f"/api/v1/jobs/{job_id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "running"
+    assert body["device_alert"]["kind"] == "device_offline"
+    assert body["device_alert"]["silent_for_s"] >= 100
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "running"
+
+
+@pytest.mark.asyncio
+async def test_a8_note_is_null_for_cancelled_job_with_pending_candidates(
+    client: AsyncClient, app_instance
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_a8")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    assert (await client.post(f"/api/v1/jobs/{job_id}/cancel")).status_code == 200
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["status"] == "cancelled"
+    assert any(c["status"] == "pending" for c in detail["candidates"])
+    assert detail["note"] is None
+
+
+@pytest.mark.asyncio
+async def test_k1_cancel_pending_job_deletes_dataset_and_clears_path(
+    client: AsyncClient, app_instance
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_k1")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+        assert ds_path.exists()
+
+    resp = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert resp.status_code == 200
+    assert resp.json() == {"id": job_id, "status": "cancelled"}
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.dataset_path is None
+        assert job.progress_label == "cancelled by user"
+        assert not ds_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_k2_cancel_waiting_job_sets_label_and_keeps_completed_downloads(
+    client: AsyncClient, app_instance
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_k2")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    w = await client.get(f"/api/v1/devices/{device_id}/work", headers={"Authorization": f"Bearer {token}"})
+    assert w.status_code == 200
+    work = w.json()
+    m = await client.post(
+        f"/api/v1/jobs/{work['job_id']}/candidates/{work['candidate_id']}/measurement",
+        json={
+            "status": "completed",
+            "p50_ms": 11.0,
+            "p95_ms": 13.0,
+            "peak_memory_mb": 100.0,
+            "benchmark_runs": 50,
+            "warmup_runs": 5,
+            "agent_version": "0.1.0",
+            "bench_version": "0.3.0",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert m.status_code == 202
+
+    c_resp = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert c_resp.status_code == 200
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["status"] == "cancelled"
+    assert detail["progress_label"] == "cancelled by user"
+
+    completed = [c for c in detail["candidates"] if c["status"] == "completed"]
+    assert len(completed) == 1
+    assert completed[0]["download_url"] is not None
+    dl = await client.get(completed[0]["download_url"])
+    assert dl.status_code == 200
+    assert len(dl.content) > 0
+
+
+@pytest.mark.asyncio
+async def test_k3_other_users_cancel_returns_404(
+    client: AsyncClient, app_instance
+) -> None:
+    from tests.conftest import set_auth_user
+
+    _, _, job_id = await _setup_toy_job(client, "alice_k3")
+    set_auth_user(app_instance, "bob_k3")
+    resp = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert resp.status_code == 404
