@@ -158,6 +158,7 @@ class Job(Base):
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     idempotency_fingerprint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    restart_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -199,6 +200,7 @@ class JobCandidate(Base):
     skip_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     benchmark_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     benchmark_runs: Mapped[int | None] = mapped_column(Integer, nullable=True)
     warmup_runs: Mapped[int | None] = mapped_column(Integer, nullable=True)
     agent_version: Mapped[str | None] = mapped_column(Text, nullable=True)
