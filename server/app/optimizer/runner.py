@@ -24,7 +24,7 @@ from app.optimizer.quantize import (
     build_candidate,
     check_unquantizable_op,
 )
-from app.optimizer.rank import select_winner
+from app.optimizer.rank import finalize_if_done
 from app.optimizer.sensitivity import run_sensitivity_scan
 from app.storage import job_artifact_path, safe_unlink
 
@@ -106,7 +106,9 @@ async def run_job(
     token = job_id_var.set(job_id)
     try:
         async with session_maker() as db:
-            job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
+            job = (
+                await db.execute(select(Job).where(Job.id == job_id).with_for_update())
+            ).scalar_one_or_none()
             if job is None or job.status in ("cancelled", "succeeded", "no_fit", "failed"):
                 return
             dataset_path_to_clean = job.dataset_path
@@ -350,24 +352,25 @@ async def run_job(
 
         # 5. Terminal status (or wait for device measurement)
         async with session_maker() as db:
-            job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+            if await_device:
+                job, cands, became_final = await finalize_if_done(db, job_id)
+                if job is None or job.status == "cancelled":
+                    return
+                if not became_final and job.status == "running":
+                    job.progress_label = "waiting for device measurement"
+                await db.commit()
+                if became_final:
+                    log_job_finished(job, cands)
+                return
+
+            job = (
+                await db.execute(select(Job).where(Job.id == job_id).with_for_update())
+            ).scalar_one()
             if job.status == "cancelled":
                 return
             cands = (
                 await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
             ).scalars().all()
-            if await_device:
-                became_final = False
-                if any(c.status == "pending" for c in cands):
-                    job.status = "running"
-                    job.progress_label = "waiting for device measurement"
-                else:
-                    select_winner(job, list(cands))
-                    became_final = True
-                await db.commit()
-                if became_final:
-                    log_job_finished(job, cands)
-                return
 
             completed = [c for c in cands if c.status == "completed"]
             fitting = [

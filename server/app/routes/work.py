@@ -14,7 +14,7 @@ from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
 from app.optimizer.job_events import log_job_finished
-from app.optimizer.rank import select_winner
+from app.optimizer.rank import finalize_if_done
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
 
@@ -204,6 +204,13 @@ async def upload_measurement(
     now = datetime.now(UTC)
     device.last_seen_at = now
 
+    # Lock order: job row first, then candidate row.
+    locked_job = (
+        await db.execute(select(Job).where(Job.id == job.id).with_for_update())
+    ).scalar_one_or_none()
+    if locked_job is None:
+        raise ProblemError(404, "job_not_found", "Job not found")
+
     cand = (
         await db.execute(
             select(JobCandidate)
@@ -231,19 +238,9 @@ async def upload_measurement(
         cand.failure_reason = body.failure_reason or "bench_crash"
         cand.finished_at = now
 
-    all_cands = (
-        await db.execute(
-            select(JobCandidate).where(JobCandidate.job_id == job.id).order_by(JobCandidate.id.asc())
-        )
-    ).scalars().all()
-
-    still_pending = any(c.status in ("pending", "running") for c in all_cands)
-    became_final = False
-    if not still_pending and job.status == "running":
-        select_winner(job, list(all_cands))
-        became_final = True
+    locked_job, all_cands, became_final = await finalize_if_done(db, job.id)
 
     await db.commit()
-    if became_final:
-        log_job_finished(job, all_cands)
+    if became_final and locked_job is not None:
+        log_job_finished(locked_job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})
