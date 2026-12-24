@@ -64,6 +64,11 @@ export interface JobCandidate {
   failure_reason: string | null;
 }
 
+export interface DeviceAlert {
+  kind: "benchmark_silent" | "device_offline";
+  silent_for_s: number | null;
+}
+
 export interface JobDetail {
   id: number;
   device_id: number;
@@ -82,6 +87,7 @@ export interface JobDetail {
   winner_candidate_id: number | null;
   winner_recipe: string | null;
   failure_reason: string | null;
+  device_alert: DeviceAlert | null;
   note: string | null;
 }
 
