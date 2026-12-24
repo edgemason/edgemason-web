@@ -328,3 +328,378 @@ async def test_f4_cancel_racing_with_finalization_logs_once(
     finished = capture_json_logs.events("job_finished")
     assert len(finished) == 1
     assert finished[0]["status"] == detail["status"]
+
+
+@pytest.mark.asyncio
+async def test_p1_dead_candidate_requeued_on_next_poll(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p1")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    w1 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+    recipe = w1.json()["recipe"]
+
+    async with app_instance.state.session_maker() as db:
+        first_started = (
+            await db.execute(select(JobCandidate.benchmark_started_at).where(JobCandidate.id == cid))
+        ).scalar_one()
+
+    capture_json_logs.clear()
+    w2 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w2.status_code == 200
+    assert w2.json()["candidate_id"] == cid
+
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand.retry_count == 1
+        assert cand.benchmark_started_at is not None
+        assert cand.benchmark_started_at >= first_started
+
+    requeued = capture_json_logs.events("candidate_requeued")
+    assert len(requeued) == 1
+    assert requeued[0]["job_id"] == job_id
+    assert requeued[0]["candidate_id"] == cid
+    assert requeued[0]["device_id"] == device_id
+    assert requeued[0]["recipe"] == recipe
+    assert requeued[0]["retry_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_p2_fifth_poll_skips_candidate_after_3_retries(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p2")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    # Disable rate limit for rapid 5 polls
+    from dataclasses import replace
+
+    app_instance.state.settings = replace(app_instance.state.settings, rate_limit_enabled=False)
+
+    w1 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+    recipe = w1.json()["recipe"]
+
+    # Polls 2, 3, 4: requeue (retry_count 1, 2, 3)
+    for expected_retry in (1, 2, 3):
+        w = await client.get(
+            f"/api/v1/devices/{device_id}/work",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert w.status_code == 200
+        assert w.json()["candidate_id"] == cid
+        async with app_instance.state.session_maker() as db:
+            cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+            assert cand.retry_count == expected_retry
+
+    # Poll 5: dropped as skipped with device_stopped_responding, returns next candidate
+    capture_json_logs.clear()
+    w5 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w5.status_code == 200
+    assert w5.json()["candidate_id"] != cid
+
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand.status == "skipped"
+        assert cand.skip_reason == "device_stopped_responding"
+        assert cand.retry_count == 3
+
+    dropped = capture_json_logs.events("candidate_dropped")
+    assert len(dropped) == 1
+    assert dropped[0]["job_id"] == job_id
+    assert dropped[0]["candidate_id"] == cid
+    assert dropped[0]["device_id"] == device_id
+    assert dropped[0]["recipe"] == recipe
+    assert dropped[0]["retry_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_p3_dropped_last_candidate_finalizes_job_in_poll(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    from dataclasses import replace
+
+    app_instance.state.settings = replace(app_instance.state.settings, rate_limit_enabled=False)
+
+    # Case A: one completed, last one dies 4 times -> job succeeds on 5th poll
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p3a", limit_latency_ms=50)
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    async with app_instance.state.session_maker() as db:
+        cands = (
+            await db.execute(
+                select(JobCandidate)
+                .where(JobCandidate.job_id == job_id)
+                .order_by(JobCandidate.id.asc())
+            )
+        ).scalars().all()
+        cands[0].status = "completed"
+        cands[0].latency_p50_ms = 10.0
+        cands[0].memory_peak_mb = 100.0
+        cands[0].finished_at = datetime.now(UTC)
+        for c in cands[1:-1]:
+            c.status = "skipped"
+            c.finished_at = datetime.now(UTC)
+        last_cid = cands[-1].id
+        await db.commit()
+
+    # Poll 1 takes last_cid; polls 2..4 retry; poll 5 drops it and finishes job!
+    for _ in range(4):
+        w = await client.get(
+            f"/api/v1/devices/{device_id}/work",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert w.status_code == 200
+        assert w.json()["candidate_id"] == last_cid
+
+    capture_json_logs.clear()
+    w5 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w5.status_code == 204
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["status"] == "succeeded"
+    assert detail["winner_candidate_id"] is not None
+    finished = capture_json_logs.events("job_finished")
+    assert len(finished) == 1
+    assert finished[0]["status"] == "succeeded"
+
+    # Case B: none completed, last one dies 4 times -> job fails on 5th poll
+    _, _, job_id2 = await _setup_toy_job(client, "alice_p3a", limit_latency_ms=50)
+    # Reuse same device (pair_device above created a second device; pair_device returns latest)
+    # Actually _setup_toy_job paired a second device; let's just read device_id/token from _setup_toy_job
+    device_id2, token2, job_id2 = await _setup_toy_job(client, "alice_p3b", limit_latency_ms=50)
+    await run_job(
+        job_id2,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    async with app_instance.state.session_maker() as db:
+        cands2 = (
+            await db.execute(
+                select(JobCandidate)
+                .where(JobCandidate.job_id == job_id2)
+                .order_by(JobCandidate.id.asc())
+            )
+        ).scalars().all()
+        for c in cands2[:-1]:
+            c.status = "skipped"
+            c.finished_at = datetime.now(UTC)
+        await db.commit()
+
+    for _ in range(4):
+        assert (
+            await client.get(
+                f"/api/v1/devices/{device_id2}/work",
+                headers={"Authorization": f"Bearer {token2}"},
+            )
+        ).status_code == 200
+
+    w_end = await client.get(
+        f"/api/v1/devices/{device_id2}/work",
+        headers={"Authorization": f"Bearer {token2}"},
+    )
+    assert w_end.status_code == 204
+    detail2 = (await client.get(f"/api/v1/jobs/{job_id2}")).json()
+    assert detail2["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_p4_server_building_candidate_untouched_by_poll(
+    client: AsyncClient, app_instance
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p4")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.status = "running"
+        cand = JobCandidate(
+            job_id=job_id,
+            recipe="fp32",
+            status="running",
+            artifact_path=None,
+            benchmark_started_at=None,
+        )
+        db.add(cand)
+        await db.commit()
+        cid = cand.id
+
+    w = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w.status_code == 204
+
+    async with app_instance.state.session_maker() as db:
+        cand2 = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand2.status == "running"
+        assert cand2.retry_count == 0
+
+
+@pytest.mark.asyncio
+async def test_p5_other_device_poll_never_touches_this_device(
+    client: AsyncClient, app_instance
+) -> None:
+    d1, tok1, job_id = await _setup_toy_job(client, "alice_p5")
+    d2, tok2 = await pair_device(client, "bob_p5")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    w1 = await client.get(f"/api/v1/devices/{d1}/work", headers={"Authorization": f"Bearer {tok1}"})
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+
+    # Device 2 polls -> gets 204 and does NOT touch device 1's running candidate
+    w2 = await client.get(f"/api/v1/devices/{d2}/work", headers={"Authorization": f"Bearer {tok2}"})
+    assert w2.status_code == 204
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand.status == "running"
+        assert cand.retry_count == 0
+
+
+@pytest.mark.asyncio
+async def test_p6_dead_candidate_in_cancelled_job_not_requeued(
+    client: AsyncClient, app_instance
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p6")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    w1 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+
+    assert (await client.post(f"/api/v1/jobs/{job_id}/cancel")).status_code == 200
+
+    w2 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w2.status_code == 204
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand.status == "running"
+        assert cand.retry_count == 0
+
+
+@pytest.mark.asyncio
+async def test_p7_late_upload_for_requeued_candidate_returns_409(
+    client: AsyncClient, app_instance
+) -> None:
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p7")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    w1 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+
+    # Requeue manually via a second poll? No, if poll 2 returns it again it becomes running;
+    # test when candidate is pending (requeued before being picked up again):
+    # Actually poll 2 requeues AND returns it as running; to test late upload while pending,
+    # simulate requeue to pending (e.g. another candidate was picked first or check status=='pending').
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        cand.status = "pending"
+        cand.retry_count = 1
+        cand.benchmark_started_at = None
+        await db.commit()
+
+    m = await client.post(
+        f"/api/v1/jobs/{job_id}/candidates/{cid}/measurement",
+        json={
+            "status": "completed",
+            "p50_ms": 10.0,
+            "p95_ms": 12.0,
+            "peak_memory_mb": 100.0,
+            "benchmark_runs": 50,
+            "warmup_runs": 5,
+            "agent_version": "0.1.0",
+            "bench_version": "0.3.0",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert m.status_code == 409
+    assert m.json()["error"] == "stale_measurement"
+
+
+@pytest.mark.asyncio
+async def test_p8_rate_limited_poll_recovers_nothing(
+    client: AsyncClient, app_instance
+) -> None:
+    from dataclasses import replace
+
+    app_instance.state.settings = replace(
+        app_instance.state.settings, rate_limit_enabled=True, rl_work_per_min=1
+    )
+    device_id, token, job_id = await _setup_toy_job(client, "alice_p8")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    w1 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w1.status_code == 200
+    cid = w1.json()["candidate_id"]
+
+    # Second poll hits 429 -> must not requeue or increment retry_count
+    w2 = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w2.status_code == 429
+    async with app_instance.state.session_maker() as db:
+        cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
+        assert cand.status == "running"
+        assert cand.retry_count == 0
