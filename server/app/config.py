@@ -67,6 +67,8 @@ class Settings:
     pair_poll_interval_s: int = 5
     max_report_bytes: int = 64 * 1024
     unused_upload_ttl_hours: int = 24
+    benchmark_silent_after_min: int = 20
+    device_offline_after_min: int = 3
     log_format: str = "json"
     log_level: str = "INFO"
 
@@ -354,6 +356,12 @@ def get_settings() -> Settings:
         * 1024,
         unused_upload_ttl_hours=_parse_pos_int(
             "EDGEMASON_UNUSED_UPLOAD_TTL_HOURS", os.environ.get("EDGEMASON_UNUSED_UPLOAD_TTL_HOURS"), 24
+        ),
+        benchmark_silent_after_min=_parse_pos_int(
+            "EDGEMASON_BENCHMARK_SILENT_AFTER_MIN", os.environ.get("EDGEMASON_BENCHMARK_SILENT_AFTER_MIN"), 20
+        ),
+        device_offline_after_min=_parse_pos_int(
+            "EDGEMASON_DEVICE_OFFLINE_AFTER_MIN", os.environ.get("EDGEMASON_DEVICE_OFFLINE_AFTER_MIN"), 3
         ),
         log_format=_parse_choice(
             "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"
