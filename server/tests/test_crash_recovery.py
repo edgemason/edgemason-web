@@ -272,19 +272,16 @@ async def test_f4_cancel_racing_with_finalization_logs_once(
         await_device=True,
     )
 
-    # Fetch all candidates except the last, upload them, then race cancel with the last upload.
-    taken: list[dict] = []
-    while True:
+    # Fetch & upload all candidates except the last one-by-one, then fetch the last and race cancel with it.
+    detail0 = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    total_cands = len(detail0["candidates"])
+    for _ in range(total_cands - 1):
         w = await client.get(
             f"/api/v1/devices/{device_id}/work",
             headers={"Authorization": f"Bearer {token}"},
         )
-        if w.status_code == 204:
-            break
         assert w.status_code == 200
-        taken.append(w.json())
-
-    for work in taken[:-1]:
+        work = w.json()
         m = await client.post(
             f"/api/v1/jobs/{work['job_id']}/candidates/{work['candidate_id']}/measurement",
             json={
@@ -301,8 +298,14 @@ async def test_f4_cancel_racing_with_finalization_logs_once(
         )
         assert m.status_code == 202
 
+    w_last = await client.get(
+        f"/api/v1/devices/{device_id}/work",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert w_last.status_code == 200
+    last = w_last.json()
+
     capture_json_logs.clear()
-    last = taken[-1]
     c_resp, m_resp = await asyncio.gather(
         client.post(f"/api/v1/jobs/{job_id}/cancel"),
         client.post(
