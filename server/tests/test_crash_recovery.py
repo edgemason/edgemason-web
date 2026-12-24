@@ -1037,7 +1037,9 @@ async def test_s8_error_escaping_run_job_triggers_worker_recovery_and_finishes(
     assert calls == 2
     detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert detail["status"] == "succeeded"
-    assert detail["restart_count"] == 1
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.restart_count == 1
 
 
 @pytest.mark.asyncio
