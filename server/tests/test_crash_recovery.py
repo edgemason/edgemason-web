@@ -706,3 +706,413 @@ async def test_p8_rate_limited_poll_recovers_nothing(
         cand = (await db.execute(select(JobCandidate).where(JobCandidate.id == cid))).scalar_one()
         assert cand.status == "running"
         assert cand.retry_count == 0
+
+
+@pytest.mark.asyncio
+async def test_s1_cancelled_error_mid_build_keeps_dataset_and_running_status(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_s1")
+    from app.optimizer import runner as runner_mod
+
+    entered_k1 = asyncio.Event()
+    orig_build = runner_mod.build_candidate
+    loop = asyncio.get_running_loop()
+
+    def _slow_k1(recipe, *args, **kwargs):
+        if recipe == "int8_k1":
+            loop.call_soon_threadsafe(entered_k1.set)
+            import time
+
+            time.sleep(0.3)
+        return orig_build(recipe, *args, **kwargs)
+
+    monkeypatch.setattr(runner_mod, "build_candidate", _slow_k1)
+    task = asyncio.create_task(
+        run_job(
+            job_id,
+            app_instance.state.session_maker,
+            app_instance.state.settings.artifact_dir,
+            await_device=False,
+        )
+    )
+    await entered_k1.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "running"
+        assert job.dataset_path is not None
+        assert Path(job.dataset_path).exists()
+
+
+@pytest.mark.asyncio
+async def test_s2_recovery_and_resume_preserves_built_candidates(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.worker import recover_interrupted_jobs
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s2")
+    from app.optimizer import runner as runner_mod
+
+    entered_k1 = asyncio.Event()
+    orig_build = runner_mod.build_candidate
+    loop = asyncio.get_running_loop()
+
+    def _slow_k1(recipe, *args, **kwargs):
+        if recipe == "int8_k1":
+            loop.call_soon_threadsafe(entered_k1.set)
+            import time
+
+            time.sleep(0.3)
+        return orig_build(recipe, *args, **kwargs)
+
+    monkeypatch.setattr(runner_mod, "build_candidate", _slow_k1)
+    task = asyncio.create_task(
+        run_job(
+            job_id,
+            app_instance.state.session_maker,
+            app_instance.state.settings.artifact_dir,
+            await_device=False,
+        )
+    )
+    await entered_k1.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    async with app_instance.state.session_maker() as db:
+        fp32_before = (
+            await db.execute(
+                select(JobCandidate).where(JobCandidate.job_id == job_id, JobCandidate.recipe == "fp32")
+            )
+        ).scalar_one()
+        assert fp32_before.artifact_path is not None
+        fp32_acc_before = fp32_before.accuracy
+        fp32_art_before = fp32_before.artifact_path
+
+    built_on_resume: list[str] = []
+
+    def _track_build(recipe, *args, **kwargs):
+        built_on_resume.append(recipe)
+        return orig_build(recipe, *args, **kwargs)
+
+    monkeypatch.setattr(runner_mod, "build_candidate", _track_build)
+    capture_json_logs.clear()
+    await recover_interrupted_jobs(app_instance.state.session_maker)
+
+    restarted = capture_json_logs.events("job_restarted")
+    assert len(restarted) == 1
+    assert restarted[0]["job_id"] == job_id
+    assert restarted[0]["restart_count"] == 1
+
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=False,
+    )
+
+    assert "fp32" not in built_on_resume
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "succeeded"
+        assert job.restart_count == 1
+        assert job.dataset_path is None
+        fp32_after = (
+            await db.execute(
+                select(JobCandidate).where(JobCandidate.job_id == job_id, JobCandidate.recipe == "fp32")
+            )
+        ).scalar_one()
+        assert fp32_after.accuracy == fp32_acc_before
+        assert fp32_after.artifact_path == fp32_art_before
+
+
+@pytest.mark.asyncio
+async def test_s3_waiting_for_pi_job_untouched_by_recovery(
+    client: AsyncClient, app_instance
+) -> None:
+    from app.worker import recover_interrupted_jobs
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s3_cr")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    await recover_interrupted_jobs(app_instance.state.session_maker)
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "running"
+        assert job.restart_count == 0
+        assert job.dataset_path is None
+
+
+@pytest.mark.asyncio
+async def test_s4_pi_running_and_completed_candidates_unchanged_during_recovery(
+    client: AsyncClient, app_instance
+) -> None:
+    from app.worker import recover_interrupted_jobs
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s4_cr")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.status = "running"
+        c1 = JobCandidate(
+            job_id=job_id,
+            recipe="fp32",
+            status="completed",
+            artifact_path="/tmp/fake_fp32.onnx",
+            accuracy=0.95,
+            latency_p50_ms=10.0,
+        )
+        c2 = JobCandidate(
+            job_id=job_id,
+            recipe="int8_k1",
+            status="running",
+            artifact_path="/tmp/fake_k1.onnx",
+            benchmark_started_at=datetime.now(UTC),
+        )
+        c3 = JobCandidate(
+            job_id=job_id,
+            recipe="int8_k2",
+            status="running",
+            artifact_path=None,
+        )
+        db.add_all([c1, c2, c3])
+        await db.commit()
+        c1_id, c2_id, c3_id = c1.id, c2.id, c3.id
+
+    await recover_interrupted_jobs(app_instance.state.session_maker)
+    async with app_instance.state.session_maker() as db:
+        r1 = (await db.execute(select(JobCandidate).where(JobCandidate.id == c1_id))).scalar_one()
+        r2 = (await db.execute(select(JobCandidate).where(JobCandidate.id == c2_id))).scalar_one()
+        r3 = (await db.execute(select(JobCandidate).where(JobCandidate.id == c3_id))).scalar_one()
+        assert r1.status == "completed" and r1.latency_p50_ms == 10.0
+        assert r2.status == "running" and r2.benchmark_started_at is not None
+        assert r3.status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_s5_restart_limit_reached_fails_job_and_deletes_dataset(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    from app.worker import recover_interrupted_jobs
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s5_cr")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.status = "running"
+        job.restart_count = 2
+        ds_path = Path(job.dataset_path)
+        assert ds_path.exists()
+        await db.commit()
+
+    capture_json_logs.clear()
+    await recover_interrupted_jobs(app_instance.state.session_maker)
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "failed"
+        assert "stopped several times" in (job.failure_reason or "").lower()
+        assert job.dataset_path is None
+        assert not ds_path.exists()
+
+    finished = capture_json_logs.events("job_finished")
+    assert len(finished) == 1
+    assert finished[0]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_s6_all_candidates_built_resume_skips_validation_and_scan(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_s6_cr")
+    from app.optimizer import runner as runner_mod
+
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    ds_file = app_instance.state.settings.artifact_dir / str(job_id) / "leftover_dataset.zip"
+    ds_file.parent.mkdir(parents=True, exist_ok=True)
+    ds_file.write_bytes(b"zip")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.dataset_path = str(ds_file)
+        await db.commit()
+
+    def _never_validate(*a, **k):
+        raise AssertionError("load_and_validate_dataset should not be called")
+
+    def _never_scan(*a, **k):
+        raise AssertionError("run_sensitivity_scan should not be called")
+
+    monkeypatch.setattr(runner_mod, "load_and_validate_dataset", _never_validate)
+    monkeypatch.setattr(runner_mod, "run_sensitivity_scan", _never_scan)
+
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.dataset_path is None
+        assert not ds_file.exists()
+
+
+@pytest.mark.asyncio
+async def test_s7_sensitivity_json_present_skips_scan(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_s7_cr")
+    from app.optimizer import runner as runner_mod
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.sensitivity_json = [
+            {"node": "conv1", "op_type": "Conv", "sensitivity": 0.1},
+        ]
+        await db.commit()
+
+    def _never_scan(*a, **k):
+        raise AssertionError("run_sensitivity_scan should not be called when sensitivity_json is set")
+
+    monkeypatch.setattr(runner_mod, "run_sensitivity_scan", _never_scan)
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=False,
+    )
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["status"] == "succeeded"
+
+
+@pytest.mark.asyncio
+async def test_s8_error_escaping_run_job_triggers_worker_recovery_and_finishes(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import worker as worker_mod
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s8_cr")
+    wakeup = asyncio.Event()
+    calls = 0
+    orig_run_job = worker_mod.run_job
+
+    async def _fail_first_then_succeed(jid, sm, adir, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            async with sm() as db:
+                j = (await db.execute(select(Job).where(Job.id == jid))).scalar_one()
+                j.status = "running"
+                await db.commit()
+            raise RuntimeError("transient db blip")
+        if calls >= 5:
+            raise asyncio.CancelledError()
+        await orig_run_job(jid, sm, adir, await_device=False)
+        wakeup.set()
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(worker_mod, "run_job", _fail_first_then_succeed)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(
+            worker_mod.run_worker_loop(
+                app_instance.state.session_maker,
+                app_instance.state.settings.artifact_dir,
+                wakeup,
+            ),
+            timeout=2.0,
+        )
+
+    assert calls == 2
+    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+    assert detail["status"] == "succeeded"
+    assert detail["restart_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_s9_db_down_during_recovery_keeps_worker_alive(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import worker as worker_mod
+
+    wakeup = asyncio.Event()
+    rec_calls = 0
+    orig_recover = worker_mod.recover_interrupted_jobs
+
+    async def _flaky_recover(sm):
+        nonlocal rec_calls
+        rec_calls += 1
+        if rec_calls == 1:
+            raise RuntimeError("db temporarily down")
+        await orig_recover(sm)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(worker_mod, "recover_interrupted_jobs", _flaky_recover)
+    capture_json_logs.clear()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(
+            worker_mod.run_worker_loop(
+                app_instance.state.session_maker,
+                app_instance.state.settings.artifact_dir,
+                wakeup,
+            ),
+            timeout=2.0,
+        )
+
+    assert rec_calls == 2
+    assert len(capture_json_logs.events("worker_crash")) == 1
+
+
+@pytest.mark.asyncio
+async def test_s10_normal_finish_and_validation_failure_delete_dataset(
+    client: AsyncClient, app_instance
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_s10_cr")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+        assert ds_path.exists()
+
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=False,
+    )
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "succeeded"
+        assert job.dataset_path is None
+        assert not ds_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_s11_final_job_with_leftover_dataset_cleaned_by_recovery(
+    client: AsyncClient, app_instance
+) -> None:
+    from app.worker import recover_interrupted_jobs
+
+    _, _, job_id = await _setup_toy_job(client, "alice_s11_cr")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.status = "succeeded"
+        job.finished_at = datetime.now(UTC)
+        ds_path = Path(job.dataset_path)
+        assert ds_path.exists()
+        await db.commit()
+
+    await recover_interrupted_jobs(app_instance.state.session_maker)
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.dataset_path is None
+        assert not ds_path.exists()
