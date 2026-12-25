@@ -290,6 +290,29 @@ def compute_device_alert(
     return None
 
 
+def compute_scan_state(
+    now: datetime,
+    job: Job,
+    cands: list[JobCandidate],
+    *,
+    silent_after_s: int = 5 * 60,
+) -> dict[str, str | int] | None:
+    """Where the computer's part of the job is. The first matching rule wins."""
+    if job.status not in ACTIVE_JOB_STATUSES:
+        return None
+    if is_scan_complete(cands):
+        return {"state": "complete"}
+    if job.scan_token_expires_at is not None and job.scan_token_expires_at <= now:
+        return {"state": "link_expired"}
+    if job.status == "pending":
+        return {"state": "not_started"}
+    if job.scan_last_seen_at is not None:
+        silent_s = int((now - job.scan_last_seen_at).total_seconds())
+        if silent_s > silent_after_s:
+            return {"state": "silent", "silent_for_s": silent_s}
+    return {"state": "in_progress"}
+
+
 @router.get("/{job_id}")
 async def get_job_detail(
     job_id: int,
@@ -381,6 +404,9 @@ async def get_job_detail(
         "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
         "device_alert": device_alert,
+        "scan": compute_scan_state(
+            datetime.now(UTC), job, list(cands), silent_after_s=cfg.scan_silent_after_min * 60
+        ),
         "note": (
             AWAITING_DEVICE_NOTE
             if job.status in ACTIVE_JOB_STATUSES

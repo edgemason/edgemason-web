@@ -218,6 +218,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `EDGEMASON_MAX_REPORT_KB` | `64` | Max device capability report size in KiB |
 | `EDGEMASON_BENCHMARK_SILENT_AFTER_MIN` | `20` | Minutes mid-benchmark before showing silent-device alert |
 | `EDGEMASON_DEVICE_OFFLINE_AFTER_MIN` | `3` | Minutes since last poll before showing offline alert |
+| `EDGEMASON_SCAN_SILENT_AFTER_MIN` | `5` | Minutes without a check-in from your computer before the job page says so |
 | `EDGEMASON_LOG_FORMAT` | `json` | Log format (`json` or `text`) |
 | `EDGEMASON_LOG_LEVEL` | `INFO` | Minimum log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `EDGEMASON_HEALTHZ_DB_TIMEOUT_S` | `2.0` | `/healthz` database `SELECT 1` timeout in seconds |

@@ -70,6 +70,7 @@ class Settings:
     unused_upload_ttl_hours: int = 24
     benchmark_silent_after_min: int = 20
     device_offline_after_min: int = 3
+    scan_silent_after_min: int = 5
     log_format: str = "json"
     log_level: str = "INFO"
 
@@ -368,6 +369,9 @@ def get_settings() -> Settings:
         ),
         device_offline_after_min=_parse_pos_int(
             "EDGEMASON_DEVICE_OFFLINE_AFTER_MIN", os.environ.get("EDGEMASON_DEVICE_OFFLINE_AFTER_MIN"), 3
+        ),
+        scan_silent_after_min=_parse_pos_int(
+            "EDGEMASON_SCAN_SILENT_AFTER_MIN", os.environ.get("EDGEMASON_SCAN_SILENT_AFTER_MIN"), 5
         ),
         log_format=_parse_choice(
             "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"
