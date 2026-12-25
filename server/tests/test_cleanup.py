@@ -1,8 +1,14 @@
 """What is deleted and what is kept for good (R1-R4)."""
 
+from datetime import UTC, datetime, timedelta
+
 from httpx import AsyncClient
 import pytest
+from sqlalchemy import update
 
+from app.cleanup import run_cleanup
+from app.models import Job
+from tests.job_seed import auth, measurement
 from tests.test_receive_results import Computer, Pi, detail, start_test
 
 OTHER_RECIPES = ["int8_k1", "int8_k2", "int8_k4", "int8_full"]
@@ -87,3 +93,110 @@ async def test_r1_a_cancelled_job_drops_the_images_and_keeps_measured_models(
 
     assert not inputs_file(app_instance, computer.job_id).exists()
     await assert_downloadable(client, computer, {"fp32": b"the model"})
+
+
+async def clean(app) -> None:
+    await run_cleanup(app.state.session_maker, app.state.settings.artifact_dir)
+
+
+async def age(app, job_id: int, *, created: timedelta | None = None, finished: timedelta | None = None) -> None:
+    """Move a job into the past."""
+    now = datetime.now(UTC)
+    values = {}
+    if created is not None:
+        values["created_at"] = now - created
+    if finished is not None:
+        values["finished_at"] = now - finished
+    async with app.state.session_maker() as db:
+        await db.execute(update(Job).where(Job.id == job_id).values(**values))
+        await db.commit()
+
+
+def job_files(app, job_id: int) -> list[str]:
+    job_dir = app.state.settings.artifact_dir / str(job_id)
+    return sorted(str(p.relative_to(job_dir)) for p in job_dir.rglob("*"))
+
+
+async def cancelled_with_one_measured_and_one_unmeasured(
+    client: AsyncClient,
+) -> tuple[Computer, Pi]:
+    computer, pi = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32", b"measured")
+    await pi.report(await pi.take_work())
+    await computer.put_model("int8_k1", b"never measured")
+    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+    return computer, pi
+
+
+@pytest.mark.asyncio
+async def test_r2_an_old_job_keeps_its_details_results_and_measured_models(
+    client: AsyncClient, app_instance
+) -> None:
+    computer, _ = await cancelled_with_one_measured_and_one_unmeasured(client)
+    job_dir = app_instance.state.settings.artifact_dir / str(computer.job_id)
+    # Leftovers of the old server-side optimizer.
+    (job_dir / "_samples_cache").mkdir()
+    (job_dir / "_samples_cache" / "eval_tensors.npy").write_bytes(b"old")
+    (job_dir / "inputs.npy").write_bytes(b"left behind")
+    await age(app_instance, computer.job_id, created=timedelta(days=366), finished=timedelta(days=365))
+    before = await detail(client, computer)
+
+    await clean(app_instance)
+
+    assert await detail(client, computer) == before
+    await assert_downloadable(client, computer, {"fp32": b"measured"})
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+
+
+@pytest.mark.asyncio
+async def test_r2_unmeasured_models_stay_for_a_day(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    computer, _ = await cancelled_with_one_measured_and_one_unmeasured(client)
+
+    await age(app_instance, computer.job_id, finished=timedelta(hours=23))
+    await clean(app_instance)
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx", "int8_k1.onnx"]
+
+    capture_json_logs.clear()
+    await age(app_instance, computer.job_id, finished=timedelta(hours=25))
+    await clean(app_instance)
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    assert [(e["job_id"], e["reason"]) for e in capture_json_logs.events("job_files_deleted")] == [
+        (computer.job_id, "unmeasured")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_r2_a_measurement_after_its_model_is_gone_is_refused(
+    client: AsyncClient, app_instance
+) -> None:
+    computer, pi = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    work = await pi.take_work()
+    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+    await age(app_instance, computer.job_id, finished=timedelta(days=2))
+    await clean(app_instance)
+
+    resp = await client.post(
+        f"/api/v1/jobs/{work['job_id']}/candidates/{work['candidate_id']}/measurement",
+        json=measurement(),
+        headers=auth(pi.token),
+    )
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "stale_measurement")
+    assert all(c["status"] != "completed" for c in (await detail(client, computer))["candidates"])
+
+
+@pytest.mark.asyncio
+async def test_r2_a_running_job_is_left_alone(client: AsyncClient, app_instance) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    await age(app_instance, computer.job_id, created=timedelta(days=6))
+
+    await clean(app_instance)
+
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx", "inputs.npy"]
