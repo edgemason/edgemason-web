@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -200,7 +201,8 @@ func TestSetupScanInstallsUvWhenItIsMissing(t *testing.T) {
 
 // The uv installer puts uv where this process's PATH does not yet look.
 func TestSetupScanFindsUvOutsidePath(t *testing.T) {
-	c := newComputer(t, "linux")
+	// The host's own system, so that the file has the name a real one would.
+	c := newComputer(t, runtime.GOOS)
 	uv := filepath.Join(c.home, ".local", "bin", "uv")
 	c.addProgram(uv)
 	if code, out := c.setupScan("--server", "https://api.example.test"); code != 0 {

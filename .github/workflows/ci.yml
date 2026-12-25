@@ -148,3 +148,54 @@ jobs:
           sha256sum --check SHA256SUMS
           ./edgemason-agent-linux-amd64 --version
           ls -l
+
+      # Stand-ins for the agent, for the install test below.
+      - name: Build the link stand-ins
+        run: |
+          for goos in linux darwin windows; do
+            arch=amd64 ext=""
+            [ "$goos" != darwin ] || arch=arm64
+            [ "$goos" != windows ] || ext=.exe
+            (cd agent && CGO_ENABLED=0 GOOS="$goos" GOARCH="$arch" mise exec -- go build -o "dist/stubs/linkstub-$goos$ext" ./scripts/linkstub)
+          done
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agent-install
+          path: |
+            agent/dist/release
+            agent/dist/stubs
+          retention-days: 1
+
+  # I1: the install command from a real release folder, then a real link.
+  # No mise here, so that setup-scan has to install uv itself.
+  agent-install:
+    name: Agent install (${{ matrix.os }})
+    needs: agent-release-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-15
+          - macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-install
+          path: agent/dist
+
+      - name: Install, set up and open a link
+        if: runner.os != 'Windows'
+        run: bash agent/scripts/install-test.sh agent/dist
+
+      # Windows PowerShell 5.1, which every Windows has.
+      - name: Install, set up and open a link
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./agent/scripts/install-test.ps1 -Dist agent/dist
