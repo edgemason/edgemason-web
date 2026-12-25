@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.driver_helpers import answer, finish, read_message, start
+from tests.driver_helpers import answer, finish, read_message, start, unexpected_stderr
 
 # Every place the driver waits, in order: the three steps, then before and after
 # each of the five candidates.
@@ -58,5 +58,5 @@ def test_agent_that_disappears_during_the_scan(tmp_path: Path) -> None:
     run.returncode = proc.wait(timeout=120)
 
     assert_clean_end(run)
-    assert proc.stderr.read() == ""
+    assert unexpected_stderr(proc.stderr.read()) == ""
     assert not (run.work_dir / "fp32.onnx").exists()

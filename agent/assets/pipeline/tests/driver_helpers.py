@@ -13,6 +13,15 @@ TOY_MODEL = FIXTURES_DIR / "toy_cifar.onnx"
 TOY_DATASET = FIXTURES_DIR / "toy_dataset.zip"
 
 
+def unexpected_stderr(text: str) -> str:
+    """Drop the warning ONNX Runtime prints at import on some virtual machines."""
+    return "".join(
+        line
+        for line in text.splitlines(keepends=True)
+        if not ("[W:onnxruntime:" in line and " GetPciBusId] " in line)
+    )
+
+
 @dataclass
 class Run:
     work_dir: Path
