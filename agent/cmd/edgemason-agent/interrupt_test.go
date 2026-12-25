@@ -382,6 +382,38 @@ func TestOtherFilesOnTheCommandLineDoNotJoinAnUpload(t *testing.T) {
 	}
 }
 
+// G9: uploads made elsewhere, or before this computer's copy was lost, came from
+// files and a ranking it does not know, so nothing may be built to join them.
+func TestUploadsWithoutLocalStateStopTheTest(t *testing.T) {
+	for name, delivered := range map[string][2]string{
+		"the images":          {"inputs", "uploaded"},
+		"a model":             {"fp32", "uploaded"},
+		"a skipped candidate": {"int8_k2", "skipped"},
+		"a failed candidate":  {"int8_k4", "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanner(t)
+			s.server.done["42/"+delivered[0]] = delivered[1]
+			s.dialogs.files = []string{s.model, s.dataset}
+
+			code, out := s.approved()
+
+			if code != 1 || !strings.Contains(out, "parts of it are already uploaded") {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+			// Files named on the command line must not get round it, nor be asked for.
+			if code, out := s.resume(); code != 1 || len(s.dialogs.shown) != 1 {
+				t.Fatalf("exit %d, shown %q: %s", code, s.dialogs.shown, out)
+			}
+			if len(s.dialogs.titles) != 0 || len(s.starts()) != 0 || len(s.server.changes()) != 0 ||
+				len(s.jobFolders()) != 0 {
+				t.Fatalf("windows %q, starts %q, sent %v, folders %v",
+					s.dialogs.titles, s.starts(), s.server.changes(), s.jobFolders())
+			}
+		})
+	}
+}
+
 // Start again on a test whose computer part is over asks for nothing.
 func TestNothingLeftToDoAsksForNoFiles(t *testing.T) {
 	s := newScanner(t)
