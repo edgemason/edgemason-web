@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 
 	"github.com/MayankDew08/edgemason-web/agent/assets"
 )
@@ -26,7 +27,18 @@ func defaultRunner(ctx context.Context, env []string, name string, args ...strin
 }
 
 func DataDir() (string, error) {
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
+	return dataDirFor(runtime.GOOS)
+}
+
+func dataDirFor(goos string) (string, error) {
+	if goos == "windows" {
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			return filepath.Join(local, "edgemason"), nil
+		}
+	}
+	// A program started by a link on macOS does not get the shell's variables,
+	// so they must not decide where the environment is.
+	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" && goos != "darwin" {
 		return filepath.Join(xdg, "edgemason"), nil
 	}
 	home, err := os.UserHomeDir()

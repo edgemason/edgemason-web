@@ -68,6 +68,10 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 		return handleCommand(stderr, func() (int, error) {
 			return runSetup(args[1:], os.Stdin, stdout, stderr)
 		})
+	case "setup-scan":
+		return handleCommand(stderr, func() (int, error) {
+			return runSetupScan(args[1:], stdout, stderr, defaultSetupScanDeps(stdout, stderr))
+		})
 	case "work":
 		return handleCommand(stderr, func() (int, error) {
 			return runWork(args[1:], stdout, stderr, defaultWorkDeps())
