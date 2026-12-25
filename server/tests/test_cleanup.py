@@ -1,14 +1,18 @@
 """What is deleted and what is kept for good (R1-R4)."""
 
+import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import os
 import time
 
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 import pytest
 from sqlalchemy import update
 
-from app.cleanup import run_cleanup
+import app.cleanup
+from app.cleanup import run_cleanup, run_cleanup_loop
+from app.main import create_app
 from app.models import Job, JobCandidate
 from tests.job_seed import auth, measurement
 from tests.test_receive_results import Computer, Pi, detail, start_test
@@ -315,3 +319,54 @@ async def test_r4_old_temporary_uploads_are_deleted(client: AsyncClient, app_ins
     await clean(app_instance)
 
     assert [p.name for p in tmp.iterdir()] == ["new.onnx"]
+
+
+async def until(condition) -> None:
+    for _ in range(100):
+        if await condition():
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("condition not reached")
+
+
+@pytest.mark.asyncio
+async def test_a_running_server_cleans_up_at_startup_and_reports_it_in_livez(
+    client: AsyncClient, app_instance
+) -> None:
+    computer, _ = await start_test(client)
+    await age(app_instance, computer.job_id, created=timedelta(days=3))
+    app = create_app(replace(app_instance.state.settings, unfinished_job_days=2))
+
+    async def _closed() -> bool:
+        return (await detail(client, computer))["status"] == "failed"
+
+    async with app.router.lifespan_context(app):
+        await until(_closed)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as ac:
+            assert (await ac.get("/livez")).json() == {"status": "ok", "worker": "ok"}
+
+
+@pytest.mark.asyncio
+async def test_the_cleanup_repeats_every_hour_and_survives_a_failed_pass(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pauses: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def _no_wait(seconds: float) -> None:
+        pauses.append(seconds)
+        await real_sleep(0)
+
+    def _database_down():
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(app.cleanup.asyncio, "sleep", _no_wait)
+    task = asyncio.create_task(
+        run_cleanup_loop(_database_down, app_instance.state.settings.artifact_dir)
+    )
+    while len(pauses) < 2:
+        await real_sleep(0.01)
+    task.cancel()
+
+    assert pauses[:2] == [3600, 3600]
+    assert capture_json_logs.events("cleanup_failed")
