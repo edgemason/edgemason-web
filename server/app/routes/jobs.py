@@ -16,10 +16,10 @@ from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
-from app.models import Artifact, Device, Job, JobCandidate, User
+from app.models import Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.optimizer.job_events import log_job_finished
-from app.storage import move_to_job_dir
+from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, RECIPES
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
@@ -29,8 +29,6 @@ AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device
 
 class CreateJobRequest(BaseModel):
     device_id: int
-    model_upload_id: str
-    dataset_upload_id: str
     limit_latency_ms: int
     limit_memory_mb: int
     limit_accuracy_drop: float
@@ -137,54 +135,21 @@ async def create_job(
     if device is None:
         raise ProblemError(404, "device_not_found", "Device not found")
 
-    model_art = (
-        await db.execute(
-            select(Artifact).where(
-                Artifact.upload_id == body.model_upload_id,
-                Artifact.owner_id == user.id,
-                Artifact.kind == "model",
-            )
-        )
-    ).scalar_one_or_none()
-    if model_art is None:
-        raise ProblemError(404, "upload_not_found", "Model upload not found")
-
-    dataset_art = (
-        await db.execute(
-            select(Artifact).where(
-                Artifact.upload_id == body.dataset_upload_id,
-                Artifact.owner_id == user.id,
-                Artifact.kind == "dataset",
-            )
-        )
-    ).scalar_one_or_none()
-    if dataset_art is None:
-        raise ProblemError(404, "upload_not_found", "Dataset upload not found")
-
     job = Job(
         owner_id=user.id,
         device_id=device.id,
-        model_path=model_art.path,
-        dataset_path=dataset_art.path,
         limit_latency_ms=body.limit_latency_ms,
         limit_memory_mb=body.limit_memory_mb,
         limit_accuracy_drop=body.limit_accuracy_drop,
         preprocess_mode=body.preprocess_mode,
         status="pending",
+        progress_total=PROGRESS_STAGES_BEFORE_CANDIDATES + len(RECIPES),
         idempotency_key=idem_key,
         idempotency_fingerprint=fingerprint,
     )
     db.add(job)
     await db.flush()
-
-    artifact_dir = request.app.state.settings.artifact_dir
-    moved_model = move_to_job_dir(artifact_dir, job.id, Path(model_art.path), "input.onnx")
-    moved_dataset = move_to_job_dir(artifact_dir, job.id, Path(dataset_art.path), "dataset.zip")
-    job.model_path = str(moved_model)
-    job.dataset_path = str(moved_dataset)
-
-    await db.delete(model_art)
-    await db.delete(dataset_art)
+    db.add_all(JobCandidate(job_id=job.id, recipe=recipe, status="pending") for recipe in RECIPES)
     await db.commit()
     log_event(
         logger,
@@ -196,10 +161,6 @@ async def create_job(
         device_id=device.id,
         preprocess_mode=job.preprocess_mode,
     )
-
-    wakeup = getattr(request.app.state, "worker_wakeup", None)
-    if wakeup is not None:
-        wakeup.set()
 
     return {"job_id": job.id, "status": job.status}
 

@@ -24,13 +24,9 @@ from app.optimizer.quantize import (
     build_candidate,
     check_unquantizable_op,
 )
-from app.optimizer.rank import finalize_if_done
+from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, finalize_if_done
 from app.optimizer.sensitivity import run_sensitivity_scan
 from app.storage import job_artifact_path, safe_unlink
-
-# Progress is counted in steps: 3 steps before candidates (dataset validation,
-# baseline accuracy, sensitivity scan), then one step per candidate in MENU.
-PROGRESS_STAGES_BEFORE_CANDIDATES = 3  # fixed stages: dataset validation, baseline fp32, sensitivity scan
 
 
 async def _is_cancelled(session_maker: async_sessionmaker[AsyncSession], job_id: int) -> bool:

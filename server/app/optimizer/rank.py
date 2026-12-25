@@ -5,7 +5,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Job, JobCandidate
 
-PREFERENCE_ORDER = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
+# Every candidate a job has. The order is both the order the computer builds them
+# and the order of preference for the winner. Must match the pipeline's list.
+RECIPES = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
+
+# Progress steps before the first candidate: dataset check, baseline, layer scan.
+PROGRESS_STAGES_BEFORE_CANDIDATES = 3
 
 
 def _meets_all(job: Job, c: JobCandidate) -> bool:
@@ -45,7 +50,7 @@ def select_winner(job: Job, candidates: list[JobCandidate]) -> JobCandidate | No
     winner = next(
         (
             c
-            for recipe in PREFERENCE_ORDER
+            for recipe in RECIPES
             for c in candidates
             if c.recipe == recipe and _meets_all(job, c)
         ),
