@@ -142,58 +142,55 @@ async def test_f2_upload_and_step5_race_finishes_once(
 ) -> None:
     _, token, job_id = await _setup_toy_job(client, "alice_f2", limit_latency_ms=50)
     from app.optimizer import runner as runner_mod
-
-    orig_build = runner_mod.build_candidate
-
-    def _build_fp32_only(recipe, *args, **kwargs):
-        if recipe == "fp32":
-            return orig_build(recipe, *args, **kwargs)
-        raise RuntimeError("skip others")
-
-    monkeypatch.setattr(runner_mod, "build_candidate", _build_fp32_only)
-
-    # Mark fp32 as running on Pi right before step 5, then force upload_measurement to hold
-    # the Job FOR UPDATE lock while step 5's finalize_if_done waits on that lock.
     from app.routes import work as work_mod
 
-    ready_for_race = asyncio.Event()
-    upload_holds_lock = asyncio.Event()
-    step5_calling_finalize = asyncio.Event()
+    orig_build = runner_mod.build_candidate
     orig_is_cancelled = runner_mod._is_cancelled
-    orig_runner_finalize = runner_mod.finalize_if_done
     orig_work_finalize = work_mod.finalize_if_done
 
     fp32_cid_holder: list[int] = []
+    last_building = asyncio.Event()
+    upload_checked = asyncio.Event()
+    loop = asyncio.get_running_loop()
 
-    async def _hook_last(sm, jid):
+    def _build_race(recipe, *args, **kwargs):
+        if recipe == "fp32":
+            return orig_build(recipe, *args, **kwargs)
+        if recipe == "int8_full":
+            # Signal when the last candidate is running (still being built), wait for upload's check.
+            loop.call_soon_threadsafe(last_building.set)
+            import time
+
+            deadline = time.monotonic() + 2.0
+            while not upload_checked.is_set() and time.monotonic() < deadline:
+                time.sleep(0.01)
+        raise RuntimeError("skip others")
+
+    async def _mark_fp32_on_pi(sm, jid):
         res = await orig_is_cancelled(sm, jid)
-        async with sm() as db:
-            cands = (
-                await db.execute(select(JobCandidate).where(JobCandidate.job_id == jid))
-            ).scalars().all()
-            fp32 = next((c for c in cands if c.recipe == "fp32"), None)
-            if fp32 is not None and fp32.artifact_path is not None and not fp32_cid_holder:
-                fp32.status = "running"
-                fp32.benchmark_started_at = datetime.now(UTC)
-                await db.commit()
-                fp32_cid_holder.append(fp32.id)
+        if not fp32_cid_holder:
+            async with sm() as db:
+                cands = (
+                    await db.execute(select(JobCandidate).where(JobCandidate.job_id == jid))
+                ).scalars().all()
+                fp32 = next((c for c in cands if c.recipe == "fp32"), None)
+                if fp32 is not None and fp32.artifact_path is not None:
+                    fp32.status = "running"
+                    fp32.benchmark_started_at = datetime.now(UTC)
+                    await db.commit()
+                    fp32_cid_holder.append(fp32.id)
         return res
 
-    async def _work_finalize_holding_lock(db, jid):
-        upload_holds_lock.set()
-        await step5_calling_finalize.wait()
-        await asyncio.sleep(0.05)
-        return await orig_work_finalize(db, jid)
+    async def _pause_upload_after_check_before_commit(db, jid):
+        res = await orig_work_finalize(db, jid)
+        upload_checked.set()
+        # Hold uncommitted state on a short timer so runner finishes int8_full & reaches step 5.
+        await asyncio.sleep(0.3)
+        return res
 
-    async def _runner_finalize_waiting_lock(db, jid):
-        ready_for_race.set()
-        await upload_holds_lock.wait()
-        step5_calling_finalize.set()
-        return await orig_runner_finalize(db, jid)
-
-    monkeypatch.setattr(runner_mod, "_is_cancelled", _hook_last)
-    monkeypatch.setattr(work_mod, "finalize_if_done", _work_finalize_holding_lock)
-    monkeypatch.setattr(runner_mod, "finalize_if_done", _runner_finalize_waiting_lock)
+    monkeypatch.setattr(runner_mod, "build_candidate", _build_race)
+    monkeypatch.setattr(runner_mod, "_is_cancelled", _mark_fp32_on_pi)
+    monkeypatch.setattr(work_mod, "finalize_if_done", _pause_upload_after_check_before_commit)
     capture_json_logs.clear()
 
     runner_task = asyncio.create_task(
@@ -204,7 +201,7 @@ async def test_f2_upload_and_step5_race_finishes_once(
             await_device=True,
         )
     )
-    await ready_for_race.wait()
+    await last_building.wait()
 
     upload_task = asyncio.create_task(
         client.post(

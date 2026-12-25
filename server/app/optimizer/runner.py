@@ -438,15 +438,12 @@ async def run_job(
                 safe_unlink(cache_path)
 
         # 5. Terminal status (or wait for device measurement)
-        cancelled_at_step5 = False
         async with session_maker() as db:
             if await_device:
                 job, cands, became_final = await finalize_if_done(db, job_id)
                 if job is None:
                     return
-                if job.status == "cancelled":
-                    cancelled_at_step5 = True
-                else:
+                if job.status != "cancelled":
                     if not became_final and job.status == "running":
                         if all_built_or_terminal:
                             job.progress_current = job.progress_total
@@ -458,9 +455,7 @@ async def run_job(
                 job = (
                     await db.execute(select(Job).where(Job.id == job_id).with_for_update())
                 ).scalar_one()
-                if job.status == "cancelled":
-                    cancelled_at_step5 = True
-                else:
+                if job.status != "cancelled":
                     cands = (
                         await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
                     ).scalars().all()
@@ -489,8 +484,7 @@ async def run_job(
                     job.finished_at = datetime.now(UTC)
                     await db.commit()
                     log_job_finished(job, cands)
-        if cancelled_at_step5 or True:
-            await cleanup_job_dataset(session_maker, job_id)
+        await cleanup_job_dataset(session_maker, job_id)
     except Exception as exc:
         await fail_job_if_active(session_maker, job_id, str(exc))
         await cleanup_job_dataset(session_maker, job_id)
