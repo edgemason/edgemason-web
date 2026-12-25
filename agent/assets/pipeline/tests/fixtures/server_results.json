@@ -1,0 +1,396 @@
+{
+  "recorded_from": "server/app/optimizer at cc3ca3b (run_job), model toy_cifar.onnx, dataset toy_dataset.zip, no device RAM limit",
+  "versions": {
+    "onnx": "1.23.2",
+    "onnxruntime": "1.32.0",
+    "numpy": "2.5.5",
+    "pillow": "13.0.0"
+  },
+  "modes": {
+    "zero_to_one": {
+      "baseline_accuracy": 1.0,
+      "baseline_accuracy_top5": null,
+      "inputs": {
+        "shape": [
+          80,
+          3,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "sha256": "34f6aaa190d20f8c46ac19ce6c277f0f928903b7413ebb406d72b8fb3bd59654"
+      },
+      "ranking": [
+        {
+          "node": "conv1",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "conv2",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "fc",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        }
+      ],
+      "candidates": {
+        "fp32": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_k1": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv2",
+            "fc"
+          ]
+        },
+        "int8_k2": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "fc"
+          ]
+        },
+        "int8_k4": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_full": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv1",
+            "conv2",
+            "fc"
+          ]
+        }
+      }
+    },
+    "imagenet_meanstd": {
+      "baseline_accuracy": 1.0,
+      "baseline_accuracy_top5": null,
+      "inputs": {
+        "shape": [
+          80,
+          3,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "sha256": "75fa7e17654a8f25df576ce6a22545c0e87c7a2c8555dcddb7b1265d1c84bd32"
+      },
+      "ranking": [
+        {
+          "node": "conv1",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "conv2",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "fc",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        }
+      ],
+      "candidates": {
+        "fp32": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_k1": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv2",
+            "fc"
+          ]
+        },
+        "int8_k2": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "fc"
+          ]
+        },
+        "int8_k4": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_full": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv1",
+            "conv2",
+            "fc"
+          ]
+        }
+      }
+    },
+    "symmetric": {
+      "baseline_accuracy": 1.0,
+      "baseline_accuracy_top5": null,
+      "inputs": {
+        "shape": [
+          80,
+          3,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "sha256": "5c69910c574e99d11f5455a57ca5eb489f09fdb6e7ff90c73bd589f78902ae40"
+      },
+      "ranking": [
+        {
+          "node": "conv1",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "conv2",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "fc",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        }
+      ],
+      "candidates": {
+        "fp32": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_k1": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv2",
+            "fc"
+          ]
+        },
+        "int8_k2": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "fc"
+          ]
+        },
+        "int8_k4": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_full": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv1",
+            "conv2",
+            "fc"
+          ]
+        }
+      }
+    },
+    "caffe": {
+      "baseline_accuracy": 0.0,
+      "baseline_accuracy_top5": null,
+      "inputs": {
+        "shape": [
+          80,
+          3,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "sha256": "173afd50a674a34a4dff27723ba5df2009b308d5aaaebfa5614035d23dc5d4a7"
+      },
+      "ranking": [
+        {
+          "node": "conv1",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "conv2",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "fc",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        }
+      ],
+      "candidates": {
+        "fp32": {
+          "status": "built",
+          "accuracy": 0.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_k1": {
+          "status": "built",
+          "accuracy": 0.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv2",
+            "fc"
+          ]
+        },
+        "int8_k2": {
+          "status": "built",
+          "accuracy": 0.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "fc"
+          ]
+        },
+        "int8_k4": {
+          "status": "built",
+          "accuracy": 0.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_full": {
+          "status": "built",
+          "accuracy": 0.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv1",
+            "conv2",
+            "fc"
+          ]
+        }
+      }
+    },
+    "raw_0_255": {
+      "baseline_accuracy": 1.0,
+      "baseline_accuracy_top5": null,
+      "inputs": {
+        "shape": [
+          80,
+          3,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "sha256": "641552d30e897a6c96d3fa2d689e4a484c76f8429ca00f7b57b089853850012c"
+      },
+      "ranking": [
+        {
+          "node": "conv1",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "conv2",
+          "op_type": "Conv",
+          "sensitivity": 0.0
+        },
+        {
+          "node": "fc",
+          "op_type": "Gemm",
+          "sensitivity": 0.0
+        }
+      ],
+      "candidates": {
+        "fp32": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_k1": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv2",
+            "fc"
+          ]
+        },
+        "int8_k2": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "fc"
+          ]
+        },
+        "int8_k4": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": []
+        },
+        "int8_full": {
+          "status": "built",
+          "accuracy": 1.0,
+          "accuracy_top5": null,
+          "accuracy_drop": 0.0,
+          "quantized_layers": [
+            "conv1",
+            "conv2",
+            "fc"
+          ]
+        }
+      }
+    }
+  }
+}

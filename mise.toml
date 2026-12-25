@@ -11,6 +11,10 @@ run = "cd agent && mise exec -- go test ./..."
 description = "Vet the agent Go code"
 run = "cd agent && mise exec -- go vet ./..."
 
+[tasks."pipeline:test"]
+description = "Run the scan pipeline tests"
+run = "cd agent/assets/pipeline && uv sync --locked --group dev && uv run --group dev pytest -q"
+
 [tasks.build-arm64]
 description = "Build a CGO-free linux/arm64 doctor binary"
 run = "mkdir -p agent/dist && cd agent && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 mise exec -- go build -o dist/edgemason-agent-arm64 ./cmd/edgemason-agent"
