@@ -13,12 +13,12 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
+from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
-from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.security import generate_scan_token, hash_scan_token
 
@@ -453,6 +453,7 @@ async def download_candidate(
 async def cancel_job(
     job_id: int,
     user: CurrentUser,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
 
@@ -473,6 +474,6 @@ async def cancel_job(
         cands = (
             await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
         ).scalars().all()
-        log_job_finished(job, cands)
+        job_ended(request.app.state.settings.artifact_dir, job, cands)
 
     return {"id": job.id, "status": job.status}

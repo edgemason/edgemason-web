@@ -12,11 +12,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, Report, User
-from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import (
     MENU,
     PREFERENCE_ORDER,
@@ -300,7 +300,7 @@ async def report_outcome(
     if completed:
         _log_scan_completed(job)
     if finished:
-        log_job_finished(job, candidates)
+        job_ended(request.app.state.settings.artifact_dir, job, candidates)
     return {"stored": True}
 
 
@@ -319,7 +319,7 @@ async def fail_job(
     job.finished_at = datetime.now(UTC)
     candidates = await _job_candidates(db, job.id)
     await db.commit()
-    log_job_finished(job, candidates)
+    job_ended(request.app.state.settings.artifact_dir, job, candidates)
     return {"id": job.id, "status": job.status}
 
 

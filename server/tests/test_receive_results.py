@@ -193,7 +193,7 @@ async def test_u3_cancel_during_an_upload_leaves_no_file(client: AsyncClient, ap
     resp = await _put_model_while(computer, _cancel)
 
     assert (resp.status_code, resp.json()["error"]) == (409, "job_not_active")
-    assert _files(app_instance) == ["inputs.npy"]
+    assert _files(app_instance) == []  # the cancel also dropped the test images
     job = await detail(client, computer)
     assert job["status"] == "cancelled"
     assert all(c["accuracy"] is None for c in job["candidates"])

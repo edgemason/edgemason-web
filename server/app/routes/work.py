@@ -9,13 +9,13 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
-from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import finalize_if_done
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
@@ -26,7 +26,9 @@ logger = logging.getLogger(__name__)
 MAX_CANDIDATE_RETRIES = 3  # first run + 3 retries = 4 attempts max before skipping
 
 
-async def _recover_dead_candidates(db: AsyncSession, device_id: int, now: datetime) -> None:
+async def _recover_dead_candidates(
+    db: AsyncSession, device_id: int, now: datetime, artifact_dir: Path
+) -> None:
     job_ids = list(
         (
             await db.execute(
@@ -136,7 +138,7 @@ async def _recover_dead_candidates(db: AsyncSession, device_id: int, now: dateti
     for ev_name, msg, fields in events_to_log:
         log_event(logger, logging.WARNING, ev_name, msg, **fields)
     for fin_job, fin_cands in finished_to_log:
-        log_job_finished(fin_job, fin_cands)
+        job_ended(artifact_dir, fin_job, fin_cands)
 
 
 class MeasurementRequest(BaseModel):
@@ -213,7 +215,7 @@ async def fetch_work(
 
     now = datetime.now(UTC)
     device.last_seen_at = now
-    await _recover_dead_candidates(db, device.id, now)
+    await _recover_dead_candidates(db, device.id, now, cfg.artifact_dir)
 
     stmt = (
         select(JobCandidate, Job)
@@ -357,5 +359,5 @@ async def upload_measurement(
 
     await db.commit()
     if became_final:
-        log_job_finished(locked_job, all_cands)
+        job_ended(request.app.state.settings.artifact_dir, locked_job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})
