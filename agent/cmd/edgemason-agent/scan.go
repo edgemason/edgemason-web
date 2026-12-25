@@ -215,11 +215,20 @@ func (r *scanRun) uploadedSomething() bool {
 }
 
 // savedFiles resumes a test started here before, if its files are unchanged.
-// Models made from different files must never meet in one test.
+// Models made from different files must never meet in one test, so a test with
+// uploads and no record of their files here cannot be added to.
 func (r *scanRun) savedFiles() (chosenFiles, error) {
 	state, err := loadState(r.jobDir())
-	if err != nil || state == nil {
+	if err != nil {
 		return chosenFiles{}, err
+	}
+	if state == nil {
+		if r.uploadedSomething() {
+			return chosenFiles{}, errors.New("this computer has no record of the model and dataset this test" +
+				" started with, and parts of it are already uploaded. Press Start again on the computer that" +
+				" started it, or cancel the test and create a new one")
+		}
+		return chosenFiles{}, nil
 	}
 	files := chosenFiles{model: state.Model.Path, dataset: state.Dataset.Path}
 	if r.given.model != "" {

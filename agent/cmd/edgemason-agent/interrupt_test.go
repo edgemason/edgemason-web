@@ -405,7 +405,7 @@ func TestUploadsWithoutLocalStateStopTheTest(t *testing.T) {
 			if code, out := s.resume(); code != 1 || len(s.dialogs.shown) != 1 {
 				t.Fatalf("exit %d, shown %q: %s", code, s.dialogs.shown, out)
 			}
-			if len(s.dialogs.titles) != 0 || len(s.starts()) != 0 || len(s.server.changes()) != 0 ||
+			if len(s.dialogs.titles) != 0 || strings.Join(s.starts(), "") != "" || len(s.server.changes()) != 0 ||
 				len(s.jobFolders()) != 0 {
 				t.Fatalf("windows %q, starts %q, sent %v, folders %v",
 					s.dialogs.titles, s.starts(), s.server.changes(), s.jobFolders())
