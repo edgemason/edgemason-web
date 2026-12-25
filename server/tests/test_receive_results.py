@@ -5,7 +5,9 @@ from dataclasses import replace
 
 from httpx import AsyncClient, Response
 import pytest
+from sqlalchemy import select
 
+from app.models import Job
 from tests.conftest import pair_device, set_auth_user
 from tests.job_seed import auth, measurement
 from tests.test_start_test import create_job, scan_token
@@ -32,6 +34,16 @@ class Computer:
             data={**GOOD, **numbers},
             headers=auth(self.token),
         )
+
+    async def outcome(self, recipe: str, status: str = "skipped", reason: str = "too_big") -> Response:
+        return await self.client.post(
+            f"{self.url}/candidates/{recipe}/outcome",
+            json={"status": status, "reason": reason},
+            headers=auth(self.token),
+        )
+
+    async def fail(self, reason: str) -> Response:
+        return await self.client.post(f"{self.url}/fail", json={"reason": reason}, headers=auth(self.token))
 
     async def progress(self, step: str = "building") -> Response:
         return await self.client.post(f"{self.url}/progress", json={"step": step}, headers=auth(self.token))
@@ -252,3 +264,180 @@ async def test_accuracy_top5_is_optional_and_a_model_may_be_better_than_the_orig
     assert resp.status_code == 200, resp.text
     fp32 = (await detail(client, computer))["candidates"][0]
     assert (fp32["accuracy"], fp32["accuracy_top5"], fp32["accuracy_drop"]) == (1, None, -1)
+
+
+@pytest.mark.asyncio
+async def test_u5_job_waits_for_the_rest_then_picks_the_right_winner(
+    client: AsyncClient, capture_json_logs
+) -> None:
+    computer, pi = await start_test(client)
+    await computer.progress("validating")
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    await computer.put_model("int8_full")
+    # Both are over the 20 ms limit.
+    for _ in range(2):
+        await pi.report(await pi.take_work(), p50_ms=30.0)
+
+    job = await detail(client, computer)
+    assert (job["status"], job["winner_recipe"]) == ("running", None)
+
+    for recipe in ("int8_k4", "int8_k2", "int8_k1"):
+        await computer.put_model(recipe)
+    assert (await detail(client, computer))["scan"] == {"state": "complete"}
+    assert await pi.measure_all() == ["int8_k1", "int8_k2", "int8_k4"]  # order of rows
+
+    job = await detail(client, computer)
+    assert (job["status"], job["winner_recipe"]) == ("succeeded", "int8_k1")
+    assert len(capture_json_logs.events("job_finished")) == 1
+
+
+@pytest.mark.asyncio
+async def test_u6_a_skip_as_the_last_open_result_finishes_the_job(
+    client: AsyncClient, capture_json_logs
+) -> None:
+    computer, pi = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    for recipe in ("int8_full", "int8_k1", "int8_k2"):
+        assert (await computer.outcome(recipe)).status_code == 200
+    await pi.measure_all()
+    assert (await detail(client, computer))["status"] == "running"
+
+    assert (await computer.outcome("int8_k4", "failed", "quantize_error")).status_code == 200
+
+    job = await detail(client, computer)
+    assert (job["status"], job["winner_recipe"]) == ("succeeded", "fp32")
+    by_recipe = {c["recipe"]: c for c in job["candidates"]}
+    assert (by_recipe["int8_k1"]["status"], by_recipe["int8_k1"]["skip_reason"]) == ("skipped", "too_big")
+    assert (by_recipe["int8_k4"]["status"], by_recipe["int8_k4"]["failure_reason"]) == (
+        "failed",
+        "quantize_error",
+    )
+    assert len(capture_json_logs.events("job_finished")) == 1
+
+
+@pytest.mark.asyncio
+async def test_u6_nothing_built_fails_the_job_even_without_a_progress_call(
+    client: AsyncClient, capture_json_logs
+) -> None:
+    computer, _ = await start_test(client)
+
+    for i, recipe in enumerate(("fp32", "int8_full", "int8_k1", "int8_k2", "int8_k4")):
+        assert (await computer.outcome(recipe, "skipped" if i else "failed")).status_code == 200
+
+    job = await detail(client, computer)
+    assert (job["status"], job["failure_reason"]) == ("failed", "all_candidates_failed")
+    assert len(capture_json_logs.events("job_finished")) == 1
+
+
+@pytest.mark.asyncio
+async def test_outcome_leaves_a_delivered_or_reported_candidate_alone(client: AsyncClient) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    await computer.outcome("int8_k1", "skipped", "first")
+
+    assert (await computer.outcome("fp32", "failed")).status_code == 200
+    assert (await computer.outcome("int8_k1", "failed", "second")).status_code == 200
+    assert (await computer.put_model("int8_k1")).status_code == 200
+
+    by_recipe = {c["recipe"]: c for c in (await detail(client, computer))["candidates"]}
+    assert by_recipe["fp32"]["status"] == "pending"
+    assert (by_recipe["int8_k1"]["status"], by_recipe["int8_k1"]["skip_reason"]) == ("skipped", "first")
+    assert by_recipe["int8_k1"]["accuracy"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["computer", "pi"])
+async def test_u7_the_last_outcome_and_the_last_measurement_at_once_finish_once(
+    client: AsyncClient, app_instance, capture_json_logs, first: str
+) -> None:
+    computer, pi = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+    for recipe in ("int8_full", "int8_k1", "int8_k2"):
+        await computer.outcome(recipe)
+    work = await pi.take_work()
+
+    async with app_instance.state.session_maker() as db:
+        await db.execute(select(Job).where(Job.id == computer.job_id).with_for_update())
+        # Both requests queue on the job lock, in this order.
+        requests = [computer.outcome("int8_k4"), pi.report(work)]
+        if first == "pi":
+            requests.reverse()
+        tasks = []
+        for request in requests:
+            tasks.append(asyncio.create_task(request))
+            await asyncio.sleep(0.2)
+        await db.commit()
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=10)
+
+    job = await detail(client, computer)
+    assert (job["status"], job["winner_recipe"]) == ("succeeded", "fp32")
+    assert len(capture_json_logs.events("job_finished")) == 1
+    assert len(capture_json_logs.events("scan_completed")) == 1
+
+
+@pytest.mark.asyncio
+async def test_fail_ends_the_whole_job(client: AsyncClient, capture_json_logs) -> None:
+    computer, pi = await start_test(client)
+    await computer.put_inputs()
+    await computer.put_model("fp32")
+
+    too_long = await computer.fail("x" * 501)
+    assert too_long.status_code == 422
+    resp = await computer.fail("corrupt image calibration/cat/1.png")
+
+    assert resp.status_code == 200, resp.text
+    job = await detail(client, computer)
+    assert (job["status"], job["failure_reason"]) == ("failed", "corrupt image calibration/cat/1.png")
+    assert job["progress_label"] == "failed"
+    assert await pi.take_work() is None
+    (finished,) = capture_json_logs.events("job_finished")
+    assert finished["status"] == "failed"
+
+    again = await computer.fail("again")
+    assert (again.status_code, again.json()["error"]) == (409, "job_not_active")
+    assert len(capture_json_logs.events("job_finished")) == 1
+
+
+@pytest.mark.asyncio
+async def test_t4_every_agent_endpoint_refuses_a_cancelled_job(client: AsyncClient) -> None:
+    computer, _ = await start_test(client)
+    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+
+    responses = [
+        await client.get(computer.url, headers=auth(computer.token)),
+        await computer.progress(),
+        await computer.put_inputs(),
+        await computer.put_model("fp32"),
+        await computer.outcome("fp32"),
+        await computer.fail("boom"),
+    ]
+
+    assert [(r.status_code, r.json()["error"]) for r in responses] == [(409, "job_not_active")] * 6
+
+
+@pytest.mark.asyncio
+async def test_uploads_and_scan_completion_are_logged(client: AsyncClient, capture_json_logs) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+    capture_json_logs.clear()
+
+    await computer.put_model("fp32", b"12345")
+    await computer.put_model("fp32", b"12345")  # a repeat logs nothing
+    for recipe in ("int8_full", "int8_k1", "int8_k2"):
+        await computer.outcome(recipe)
+    assert capture_json_logs.events("scan_completed") == []
+    await computer.put_model("int8_k4", b"123")
+    await computer.outcome("int8_k4")
+
+    uploads = capture_json_logs.events("candidate_uploaded")
+    assert [(e["level"], e["job_id"], e["recipe"], e["size_bytes"]) for e in uploads] == [
+        ("INFO", computer.job_id, "fp32", 5),
+        ("INFO", computer.job_id, "int8_k4", 3),
+    ]
+    (completed,) = capture_json_logs.events("scan_completed")
+    assert (completed["level"], completed["job_id"]) == ("INFO", computer.job_id)
+    assert len(capture_json_logs.events("scan_started")) == 1
