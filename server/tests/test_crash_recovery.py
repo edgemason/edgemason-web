@@ -1375,3 +1375,182 @@ async def test_k3_other_users_cancel_returns_404(
     set_auth_user(app_instance, "bob_k3")
     resp = await client.post(f"/api/v1/jobs/{job_id}/cancel")
     assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_bug1_cancel_during_validation_failure_keeps_cancelled_and_cleans_dataset(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.optimizer import runner as runner_mod
+    from app.optimizer.dataset import DatasetEvalError
+
+    _, _, job_id = await _setup_toy_job(client, "alice_bug1a")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _slow_failing_validate(*args, **kwargs):
+        loop.call_soon_threadsafe(entered.set)
+        import time
+
+        deadline = time.monotonic() + 2.0
+        while not proceed.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise DatasetEvalError("bad eval split")
+
+    monkeypatch.setattr(runner_mod, "load_and_validate_dataset", _slow_failing_validate)
+    capture_json_logs.clear()
+
+    task = asyncio.create_task(
+        run_job(
+            job_id,
+            app_instance.state.session_maker,
+            app_instance.state.settings.artifact_dir,
+            await_device=False,
+        )
+    )
+    await entered.wait()
+    c_resp = await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    assert c_resp.status_code == 200
+    proceed.set()
+    await task
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "cancelled"
+        assert job.dataset_path is None
+        assert not ds_path.exists()
+
+    finished = capture_json_logs.events("job_finished")
+    assert len(finished) == 1
+    assert finished[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_bug1_cancel_followed_by_unexpected_exception_keeps_cancelled_and_cleans_dataset(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.optimizer import runner as runner_mod
+
+    _, _, job_id = await _setup_toy_job(client, "alice_bug1b")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+
+    entered = asyncio.Event()
+    proceed = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _slow_boom(*args, **kwargs):
+        loop.call_soon_threadsafe(entered.set)
+        import time
+
+        deadline = time.monotonic() + 2.0
+        while not proceed.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        raise RuntimeError("unexpected crash")
+
+    monkeypatch.setattr(runner_mod, "load_and_validate_dataset", _slow_boom)
+    capture_json_logs.clear()
+
+    task = asyncio.create_task(
+        run_job(
+            job_id,
+            app_instance.state.session_maker,
+            app_instance.state.settings.artifact_dir,
+            await_device=False,
+        )
+    )
+    await entered.wait()
+    assert (await client.post(f"/api/v1/jobs/{job_id}/cancel")).status_code == 200
+    proceed.set()
+    await task
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "cancelled"
+        assert job.dataset_path is None
+        assert not ds_path.exists()
+
+    finished = capture_json_logs.events("job_finished")
+    assert len(finished) == 1
+    assert finished[0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("await_device", [True, False])
+async def test_bug2_cancel_before_step5_cleans_dataset(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch, await_device: bool
+) -> None:
+    from app.optimizer import runner as runner_mod
+
+    _, _, job_id = await _setup_toy_job(client, f"alice_bug2_{await_device}")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+
+    orig_ram = runner_mod._get_device_ram_mb
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=await_device,
+    )
+    # Restore dataset_path on the job and set status='running', then cancel inside _get_device_ram_mb
+    ds_path.parent.mkdir(parents=True, exist_ok=True)
+    ds_path.write_bytes(b"zip")
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.status = "running"
+        job.dataset_path = str(ds_path)
+        await db.commit()
+
+    async def _cancel_now(db, did):
+        res = await orig_ram(db, did)
+        assert (await client.post(f"/api/v1/jobs/{job_id}/cancel")).status_code == 200
+        return res
+
+    monkeypatch.setattr(runner_mod, "_get_device_ram_mb", _cancel_now)
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=await_device,
+    )
+
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "cancelled"
+        assert job.dataset_path is None
+        assert not ds_path.exists()
+
+
+@pytest.mark.asyncio
+async def test_bug3_resumed_all_built_job_sets_progress_current_to_total(
+    client: AsyncClient, app_instance
+) -> None:
+    _, _, job_id = await _setup_toy_job(client, "alice_bug3")
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    # Simulate interrupted resume where progress_current was reset/stale < progress_total
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        job.progress_current = 2
+        await db.commit()
+
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    async with app_instance.state.session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
+        assert job.status == "running"
+        assert job.progress_total > 0
+        assert job.progress_current == job.progress_total
