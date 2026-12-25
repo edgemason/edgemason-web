@@ -14,7 +14,7 @@ from tests.conftest import pair_device, set_auth_user
 from tests.job_seed import auth, seed_job
 from tests.routes import api_routes
 
-RECIPES = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
+RECIPES = ["fp32", "int8_full", "int8_k1", "int8_k2", "int8_k4"]
 
 
 def job_payload(device_id: int, **overrides) -> dict:

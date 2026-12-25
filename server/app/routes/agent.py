@@ -14,7 +14,7 @@ from app.db import get_db
 from app.errors import ProblemError
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, Report, User
-from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, RECIPES
+from app.optimizer.rank import MENU, PREFERENCE_ORDER, PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.routes.jobs import ACTIVE_JOB_STATUSES
 from app.security import hash_scan_token
 
@@ -33,7 +33,7 @@ _STEPS = {
 
 class ProgressRequest(BaseModel):
     step: Literal["waiting", "validating", "baseline", "scanning", "building"]
-    recipe: Literal[tuple(RECIPES)] | None = None
+    recipe: Literal[tuple(MENU)] | None = None
 
 
 async def _resolve_scan_job(
@@ -113,7 +113,7 @@ async def report_progress(
     first = job.status == "pending"
     number, label = _STEPS[body.step]
     if body.step == "building" and body.recipe is not None:
-        number += RECIPES.index(body.recipe)
+        number += PREFERENCE_ORDER.index(body.recipe)
         label = f"building and measuring {body.recipe}"
     job.status = "running"
     job.progress_current = max(job.progress_current, number)

@@ -19,7 +19,7 @@ from app.logs import log_event
 from app.models import Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.optimizer.job_events import log_job_finished
-from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, RECIPES
+from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.security import generate_scan_token, hash_scan_token
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
@@ -146,13 +146,13 @@ async def create_job(
         limit_accuracy_drop=body.limit_accuracy_drop,
         preprocess_mode=body.preprocess_mode,
         status="pending",
-        progress_total=PROGRESS_STAGES_BEFORE_CANDIDATES + len(RECIPES),
+        progress_total=PROGRESS_STAGES_BEFORE_CANDIDATES + len(MENU),
         idempotency_key=idem_key,
         idempotency_fingerprint=fingerprint,
     )
     db.add(job)
     await db.flush()
-    db.add_all(JobCandidate(job_id=job.id, recipe=recipe, status="pending") for recipe in RECIPES)
+    db.add_all(JobCandidate(job_id=job.id, recipe=recipe, status="pending") for recipe in MENU)
     await db.commit()
     log_event(
         logger,
