@@ -9,6 +9,8 @@ The driver waits for {"action": "continue"} or {"action": "stop"} after every
   candidate   after each candidate; recipe, status: built (with path, accuracy,
               accuracy_top5, accuracy_drop) | skipped | failed (with reason)
 
+With --check-only nothing is asked and nothing is built.
+
 The last message needs no answer: done (with eval_warnings), stopped, or error
 (with reason, exit code 1). Logs go to --log-file.
 """
@@ -24,6 +26,7 @@ import sys
 from typing import TextIO
 
 from edgemason_pipeline.calibration import prepare_calibration_cache
+from edgemason_pipeline.checks import check_files
 from edgemason_pipeline.dataset import VALID_PREPROCESS_MODES, load_and_validate_dataset
 from edgemason_pipeline.evaluate import measure_top1_top5
 from edgemason_pipeline.gate import gate_candidate
@@ -69,6 +72,7 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
     model_path = work_dir / "input.onnx"
     cache_path = work_dir / "calibration_ranges.json"
     try:
+        check_files(args.model, args.dataset)
         shutil.copyfile(args.model, model_path)
         prepared = load_and_validate_dataset(args.dataset, model_path, args.preprocess_mode)
 
@@ -174,6 +178,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--log-file", type=Path, required=True)
     parser.add_argument("--ram-available-mb", type=float, default=None)
+    parser.add_argument(
+        "--check-only", action="store_true", help="only check the files, then report done or error"
+    )
     args = parser.parse_args(argv)
 
     messages = _take_over_stdout(args.log_file)
@@ -181,7 +188,11 @@ def main(argv: list[str] | None = None) -> int:
     # The agent may be gone by now, so a last message that can't be sent is not an error.
     try:
         try:
-            warnings = scan(args, agent)
+            if args.check_only:
+                check_files(args.model, args.dataset)
+                warnings = []
+            else:
+                warnings = scan(args, agent)
         except Stopped:
             with contextlib.suppress(OSError):
                 agent.tell("stopped")
