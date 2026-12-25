@@ -10,6 +10,7 @@ from app.cleanup import run_cleanup
 from app.models import Job
 from tests.job_seed import auth, measurement
 from tests.test_receive_results import Computer, Pi, detail, start_test
+from tests.test_start_test import create_job, job_payload
 
 OTHER_RECIPES = ["int8_k1", "int8_k2", "int8_k4", "int8_full"]
 
@@ -200,3 +201,48 @@ async def test_r2_a_running_job_is_left_alone(client: AsyncClient, app_instance)
     await clean(app_instance)
 
     assert job_files(app_instance, computer.job_id) == ["fp32.onnx", "inputs.npy"]
+
+
+@pytest.mark.asyncio
+async def test_r3_a_test_unfinished_after_7_days_is_closed_and_frees_its_slot(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    computer, pi = await start_test(client)
+    device_id = pi.device_id
+    await computer.put_inputs()
+    await computer.put_model("fp32", b"measured")
+    await pi.report(await pi.take_work())
+    never_started = await create_job(client, device_id)
+    refused = await client.post("/api/v1/jobs", json=job_payload(device_id))
+    assert refused.json()["error"] == "too_many_active_jobs"
+    for job_id in (computer.job_id, never_started):
+        await age(app_instance, job_id, created=timedelta(days=7, hours=1))
+    capture_json_logs.clear()
+
+    await clean(app_instance)
+
+    for job_id in (computer.job_id, never_started):
+        job = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+        assert (job["status"], job["failure_reason"]) == (
+            "failed",
+            "This test wasn't finished within 7 days.",
+        )
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    await assert_downloadable(client, computer, {"fp32": b"measured"})
+    await create_job(client, device_id)
+    assert sorted(e["job_id"] for e in capture_json_logs.events("job_finished")) == [
+        computer.job_id,
+        never_started,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_r3_a_finished_test_is_never_closed_again(client: AsyncClient, app_instance) -> None:
+    computer, pi = await start_test(client)
+    await deliver_fp32_only(computer)
+    await pi.report(await pi.take_work())
+    await age(app_instance, computer.job_id, created=timedelta(days=30))
+
+    await clean(app_instance)
+
+    assert (await detail(client, computer))["status"] == "succeeded"
