@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -392,5 +393,267 @@ func TestCheckInsContinueUntilTheAgentExits(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if now := len(s.server.changes()); now != after {
 		t.Errorf("%d requests after the agent exited", now-after)
+	}
+}
+
+// G11: the account is asked about once.
+func TestFirstAccountIsAskedOnce(t *testing.T) {
+	s := newScanner(t)
+	s.dialogs.confirmed = []bool{true}
+
+	for range 2 {
+		if code, out := s.scan("--model", s.model, "--dataset", s.dataset, testLink); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+	}
+	want := []string{"Tests from alice@example.com will use this computer. Is this your EdgeMason account?"}
+	if !slices.Equal(s.dialogs.asked, want) {
+		t.Fatalf("asked = %q", s.dialogs.asked)
+	}
+}
+
+func TestADifferentAccountIsWarnedAboutAndNoSendsNothing(t *testing.T) {
+	s := newScanner(t)
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	before := len(s.server.changes())
+	s.server.email = "mallory@example.com"
+
+	code, out := s.scan("--model", s.model, "--dataset", s.dataset, testLink)
+
+	if code != 1 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	want := []string{"This test belongs to mallory@example.com, not alice@example.com. " +
+		"Your model would be sent to that account. Continue only if you know it."}
+	if !slices.Equal(s.dialogs.asked, want) {
+		t.Fatalf("asked = %q", s.dialogs.asked)
+	}
+	if n := len(s.server.changes()); n != before {
+		t.Fatalf("%d requests were sent after No", n-before)
+	}
+	if left := s.jobFolders(); len(left) != 0 {
+		t.Fatalf("job folders: %v", left)
+	}
+}
+
+func TestApproveAccountApprovesOnlyThatExactEmail(t *testing.T) {
+	for _, flag := range []string{"ALICE@example.com", "alice@example.co", "bob@example.com"} {
+		s := newScanner(t)
+		code, out := s.scan("--model", s.model, "--dataset", s.dataset, "--approve-account", flag, testLink)
+		if code != 1 || len(s.dialogs.asked) != 1 || len(s.server.changes()) != 0 {
+			t.Errorf("%s: exit %d, asked %q, sent %v: %s", flag, code, s.dialogs.asked, s.server.changes(), out)
+		}
+	}
+}
+
+func TestAccountsAreApprovedPerServer(t *testing.T) {
+	s := newScanner(t)
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	other := newFakeServer(t)
+	if err := saveScanServer("linux", other.url); err != nil {
+		t.Fatal(err)
+	}
+	s.scan("--model", s.model, "--dataset", s.dataset, testLink)
+	if len(s.dialogs.asked) != 1 {
+		t.Fatalf("asked = %q", s.dialogs.asked)
+	}
+}
+
+func TestScanAsksForTheFilesUntilTheyPassTheChecks(t *testing.T) {
+	s := newScanner(t)
+	s.dialogs.confirmed = []bool{true}
+	broken := s.model + ".broken"
+	s.write(broken, "bad model")
+	s.dialogs.files = []string{broken, s.dataset, s.model, s.dataset}
+
+	if code, out := s.scan(testLink); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+
+	if len(s.dialogs.titles) != 4 {
+		t.Fatalf("file windows = %q", s.dialogs.titles)
+	}
+	for _, title := range s.dialogs.titles {
+		if !strings.Contains(title, "Test 42") || !strings.Contains(title, `"kitchen pi"`) {
+			t.Errorf("title = %q", title)
+		}
+	}
+	shown := strings.Join(s.dialogs.shown, "\n")
+	for _, part := range []string{"Test 42", "kitchen pi", ".onnx", "calibration/", "eval/", "model is not valid"} {
+		if !strings.Contains(shown, part) {
+			t.Errorf("messages lack %q: %s", part, shown)
+		}
+	}
+}
+
+// Closing a file window leaves the test as it was.
+func TestClosingAFileWindowSendsNothing(t *testing.T) {
+	for _, chosen := range [][]string{nil, {"model"}} {
+		s := newScanner(t)
+		s.dialogs.confirmed = []bool{true}
+		if len(chosen) == 1 {
+			s.dialogs.files = []string{s.model}
+		}
+
+		code, out := s.scan(testLink)
+
+		if code != 1 || len(s.server.changes()) != 0 || len(s.jobFolders()) != 0 {
+			t.Fatalf("exit %d, sent %v, folders %v: %s", code, s.server.changes(), s.jobFolders(), out)
+		}
+	}
+}
+
+func TestBadFilesOnTheCommandLineEndTheScan(t *testing.T) {
+	for name, content := range map[string]string{"rejected": "bad model", "too large": strings.Repeat("x", 1001)} {
+		s := newScanner(t)
+		s.write(s.model, content)
+
+		code, out := s.approved()
+
+		if code != 1 || len(s.server.changes()) != 0 || len(s.dialogs.titles)+len(s.dialogs.shown) != 0 {
+			t.Fatalf("%s: exit %d, sent %v, windows %v: %s", name, code, s.server.changes(), s.dialogs.shown, out)
+		}
+	}
+}
+
+func TestARefusedLinkOrTestSendsNothing(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusConflict} {
+		s := newScanner(t)
+		s.server.status["GET "] = status
+
+		code, out := s.scan(testLink)
+
+		if code != 1 || len(s.server.changes()) != 0 || len(s.dialogs.shown) != 1 {
+			t.Fatalf("%d: exit %d, shown %q: %s", status, code, s.dialogs.shown, out)
+		}
+	}
+}
+
+func TestACancelledTestStopsThePipelineAndDeletesTheFolder(t *testing.T) {
+	s := newScanner(t)
+	s.checkIn = 20 * time.Millisecond
+	s.driver.Forever = true
+	s.server.status["POST progress"] = http.StatusConflict
+
+	code, out := s.approved()
+
+	if code != 1 || !strings.Contains(out, "cancelled") || len(s.jobFolders()) != 0 {
+		t.Fatalf("exit %d, folders %v: %s", code, s.jobFolders(), out)
+	}
+}
+
+func TestADeadTokenStopsTheScanAndKeepsTheFiles(t *testing.T) {
+	s := newScanner(t)
+	s.server.status["PUT candidates/fp32"] = http.StatusUnauthorized
+
+	code, out := s.approved()
+
+	if code != 1 || !strings.Contains(out, "Start again") || len(s.jobFolders()) != 1 {
+		t.Fatalf("exit %d, folders %v: %s", code, s.jobFolders(), out)
+	}
+	if slices.Contains(s.server.changes(), "POST fail") {
+		t.Fatalf("the test was failed: %v", s.server.changes())
+	}
+}
+
+func TestALostCheckInDoesNotStopTheScan(t *testing.T) {
+	s := newScanner(t)
+	s.server.status["POST progress"] = http.StatusBadGateway
+
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+func TestAPipelineProblemFailsTheTest(t *testing.T) {
+	long := strings.Repeat("é", 600)
+	for name, driver := range map[string]fakeDriver{
+		"reported": {Error: long},
+		"died":     {Die: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newScanner(t)
+			driver.Trace = s.driver.Trace
+			s.driver = driver
+
+			code, out := s.approved()
+
+			sent := s.server.all(func(c received) bool { return c.call == "POST fail" })
+			if code != 1 || len(sent) != 1 || len(s.jobFolders()) != 0 {
+				t.Fatalf("exit %d, calls %v, folders %v: %s", code, s.server.changes(), s.jobFolders(), out)
+			}
+			reason := sent[0].fields["reason"]
+			if name == "reported" && reason != strings.Repeat("é", 500) {
+				t.Errorf("reason has %d characters", len([]rune(reason)))
+			}
+			if reason == "" {
+				t.Error("no reason")
+			}
+		})
+	}
+}
+
+func TestCopiesLeftByAnAbandonedTestAreRemovedAfterAWeek(t *testing.T) {
+	s := newScanner(t)
+	week := time.Now().Add(-8 * 24 * time.Hour)
+	for name, age := range map[string]time.Time{"old": week, "recent": time.Now()} {
+		dir := filepath.Join(s.data, "jobs", name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "fp32.onnx")
+		s.write(file, "model")
+		for _, path := range []string{file, dir} {
+			if err := os.Chtimes(path, age, age); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if left := s.jobFolders(); !slices.Equal(left, []string{"recent"}) {
+		t.Fatalf("job folders = %v", left)
+	}
+}
+
+func TestAStalledUploadIsGivenUp(t *testing.T) {
+	stop := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = r.Body.Read(make([]byte, 1)) // takes a little, then nothing
+		<-stop
+	}))
+	defer srv.Close()
+	defer close(stop)
+	big := filepath.Join(t.TempDir(), "big.onnx")
+	if err := os.WriteFile(big, make([]byte, 64<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	api := &scanAPI{client: newScanHTTPClient(), url: srv.URL, token: "st_abc", stall: 200 * time.Millisecond}
+
+	done := make(chan error, 1)
+	go func() { done <- api.upload(context.Background(), "/inputs", big, nil) }()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the upload succeeded")
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the upload never gave up")
+	}
+}
+
+func TestScanNeedsOneLink(t *testing.T) {
+	s := newScanner(t)
+	for _, args := range [][]string{{}, {testLink, "extra"}} {
+		if code, _ := s.scan(args...); code != 2 {
+			t.Errorf("%v: exit %d", args, code)
+		}
 	}
 }
