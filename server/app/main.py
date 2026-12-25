@@ -15,10 +15,13 @@ from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
 from app.routes import devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
+from app.storage import ensure_artifact_dirs, sweep_stale_tmp
 from app.worker import run_worker_loop
 
 
-def create_app(settings: Settings | None = None, start_worker: bool = True) -> FastAPI:
+# The server-side optimizer is switched off: the user's computer does that work (P10),
+# and it would fail every new job, which has no files. It goes away with the old code.
+def create_app(settings: Settings | None = None, start_worker: bool = False) -> FastAPI:
     cfg = settings or get_settings()
     setup_logging(cfg)
     http_logger = logging.getLogger("app.http")
@@ -32,6 +35,8 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
         app.state.session_maker = session_maker
         app.state.report_validator = load_report_validator(cfg.schema_path)
         app.state.worker_wakeup = wakeup
+        ensure_artifact_dirs(cfg.artifact_dir)
+        sweep_stale_tmp(cfg.artifact_dir, max_age_hours=cfg.unused_upload_ttl_hours)
         worker_task = (
             asyncio.create_task(
                 run_worker_loop(
