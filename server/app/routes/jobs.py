@@ -20,11 +20,14 @@ from app.models import Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, RECIPES
+from app.security import generate_scan_token, hash_scan_token
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
 
 AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
+ACTIVE_JOB_STATUSES = ("pending", "running")
+SCAN_TOKEN_LIFETIME = timedelta(hours=24)
 
 
 class CreateJobRequest(BaseModel):
@@ -92,7 +95,7 @@ async def create_job(
             await db.execute(
                 select(func.count())
                 .select_from(Job)
-                .where(Job.owner_id == user.id, Job.status.in_(["pending", "running"]))
+                .where(Job.owner_id == user.id, Job.status.in_(ACTIVE_JOB_STATUSES))
             )
         ).scalar_one()
         if active_count >= cfg.quota_active_jobs:
@@ -163,6 +166,44 @@ async def create_job(
     )
 
     return {"job_id": job.id, "status": job.status}
+
+
+def is_scan_complete(candidates: list[JobCandidate]) -> bool:
+    """True once the computer has nothing left to send: every candidate has a file or a result."""
+    return all(
+        c.artifact_path is not None or c.status in ("completed", "failed", "skipped") for c in candidates
+    )
+
+
+@router.post("/{job_id}/scan-token")
+async def create_scan_token(
+    job_id: int,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Issue the token the user's computer works with. It replaces the previous one at once."""
+    job = (
+        await db.execute(
+            select(Job).where(Job.id == job_id, Job.owner_id == user.id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise ProblemError(404, "job_not_found", "Job not found")
+    if job.status not in ACTIVE_JOB_STATUSES:
+        raise ProblemError(409, "job_not_active", "This test has already finished")
+    candidates = (
+        await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
+    ).scalars().all()
+    if is_scan_complete(list(candidates)):
+        raise ProblemError(409, "scan_already_complete", "Your computer has already sent everything")
+
+    token = generate_scan_token()
+    expires_at = datetime.now(UTC) + SCAN_TOKEN_LIFETIME
+    job.scan_token_hash = hash_scan_token(token)
+    job.scan_token_expires_at = expires_at
+    await db.commit()
+    log_event(logger, logging.INFO, "scan_token_issued", "Scan token issued", job_id=job.id, user_id=user.id)
+    return {"token": token, "expires_at": expires_at.isoformat()}
 
 
 @router.get("")
@@ -342,7 +383,7 @@ async def get_job_detail(
         "device_alert": device_alert,
         "note": (
             AWAITING_DEVICE_NOTE
-            if job.status in ("pending", "running")
+            if job.status in ACTIVE_JOB_STATUSES
             and any(c.status in ("pending", "running") for c in cands)
             else None
         ),
@@ -397,7 +438,7 @@ async def cancel_job(
     if job is None:
         raise ProblemError(404, "job_not_found", "Job not found")
 
-    if job.status in ("pending", "running"):
+    if job.status in ACTIVE_JOB_STATUSES:
         job.status = "cancelled"
         job.progress_label = "cancelled by user"
         if job.finished_at is None:
