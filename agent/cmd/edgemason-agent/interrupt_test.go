@@ -538,8 +538,14 @@ func TestAnUploadIsTriedAgainWithGrowingWaitsAndOnceMoreAtTheEnd(t *testing.T) {
 						t.Errorf("retry %d came after %v, not %v", i, gap, wait)
 					}
 				}
-				// Building carried on, and everything else still arrived.
-				if len(s.server.callsOf("PUT candidates/int8_full")) == 0 {
+				// Building carried on, and everything else still arrived. Without
+				// the images the server takes no model, but all are built.
+				if c.code != 0 && call == "PUT inputs" {
+					built := filepath.Join(s.data, "jobs", s.jobFolders()[0], "int8_full.onnx")
+					if _, err := os.Stat(built); err != nil {
+						t.Error("int8_full was not built")
+					}
+				} else if len(s.server.callsOf("PUT candidates/int8_full")) == 0 {
 					t.Error("int8_full was never sent")
 				}
 				if kept := len(s.jobFolders()) != 0; kept != (c.code != 0) {

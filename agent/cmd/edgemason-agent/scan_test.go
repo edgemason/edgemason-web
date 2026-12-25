@@ -251,13 +251,13 @@ func (s *scanner) write(path, text string) {
 
 func (s *scanner) deps() scanDeps {
 	return scanDeps{
-		goos:     "linux",
-		dialogs:  s.dialogs,
-		driver:   s.driver.command,
-		dataDir:  s.data,
-		client:   newScanHTTPClient(),
-		checkIn:  s.checkIn,
-		stall:    time.Minute,
+		goos:      "linux",
+		dialogs:   s.dialogs,
+		driver:    s.driver.command,
+		dataDir:   s.data,
+		client:    newScanHTTPClient(),
+		checkIn:   s.checkIn,
+		stall:     time.Minute,
 		lockPoll:  10 * time.Millisecond,
 		retryWait: time.Millisecond,
 		tokenWait: 100 * time.Millisecond,

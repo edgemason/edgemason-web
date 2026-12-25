@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -20,6 +21,33 @@ var (
 	errBadToken     = errors.New("this link no longer works")
 	errTooLarge     = errors.New("the file is larger than the server allows")
 )
+
+// serverError is an answer with no meaning of its own.
+type serverError struct {
+	status  int
+	message string
+}
+
+func (e *serverError) Error() string {
+	return fmt.Sprintf("the server answered %d %s", e.status, e.message)
+}
+
+// worthRetrying is true for a lost connection and for trouble on the server's
+// side, not for an answer that would only be given again.
+func worthRetrying(err error) bool {
+	var answer *serverError
+	var file *os.PathError
+	var network net.Error
+	switch {
+	case err == nil, errors.Is(err, errJobNotActive), errors.Is(err, errBadToken), errors.Is(err, errTooLarge):
+		return false
+	case errors.As(err, &answer):
+		return answer.status >= 500
+	case errors.As(err, &network):
+		return true
+	}
+	return !errors.As(err, &file) // the file itself cannot be read
+}
 
 // Requests without a file are small, so they get a plain time limit.
 const scanRequestTimeout = 30 * time.Second
@@ -54,16 +82,42 @@ type scanJob struct {
 // scanAPI speaks to the agent endpoints of one job.
 type scanAPI struct {
 	client *http.Client
-	url    string // .../api/v1/agent/jobs/{id}
-	token  string
+	url    string        // .../api/v1/agent/jobs/{id}
 	stall  time.Duration // an upload that moves nothing for this long is given up
+	// newer returns a token saved since old was refused, or "".
+	newer func(ctx context.Context, old string) string
+
+	mu    sync.Mutex
+	token string
+}
+
+// authorized makes a request, and once more if the token was refused and a
+// newer one has been saved meanwhile.
+func (a *scanAPI) authorized(ctx context.Context, send func(token string) error) error {
+	a.mu.Lock()
+	token := a.token
+	a.mu.Unlock()
+	err := send(token)
+	if !errors.Is(err, errBadToken) || a.newer == nil {
+		return err
+	}
+	fresh := a.newer(ctx, token)
+	if fresh == "" {
+		return err
+	}
+	a.mu.Lock()
+	a.token = fresh
+	a.mu.Unlock()
+	return send(fresh)
 }
 
 func (a *scanAPI) job(ctx context.Context) (scanJob, error) {
 	var job scanJob
-	ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
-	defer cancel()
-	err := a.do(ctx, http.MethodGet, "", nil, &job)
+	err := a.authorized(ctx, func(token string) error {
+		ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
+		defer cancel()
+		return a.do(ctx, token, http.MethodGet, "", nil, &job)
+	})
 	return job, err
 }
 
@@ -72,9 +126,11 @@ func (a *scanAPI) post(ctx context.Context, path string, body map[string]string)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
-	defer cancel()
-	return a.do(ctx, http.MethodPost, path, bytes.NewReader(data), nil)
+	return a.authorized(ctx, func(token string) error {
+		ctx, cancel := context.WithTimeout(ctx, scanRequestTimeout)
+		defer cancel()
+		return a.do(ctx, token, http.MethodPost, path, bytes.NewReader(data), nil)
+	})
 }
 
 func (a *scanAPI) progress(ctx context.Context, step, recipe string) error {
@@ -102,17 +158,17 @@ func (a *scanAPI) fail(ctx context.Context, reason string) error {
 	return a.post(ctx, "/fail", map[string]string{"reason": reason})
 }
 
-func (a *scanAPI) request(ctx context.Context, method, path string, body io.Reader) (*http.Request, error) {
+func (a *scanAPI) request(ctx context.Context, token, method, path string, body io.Reader) (*http.Request, error) {
 	req, err := http.NewRequestWithContext(ctx, method, a.url+path, body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	return req, nil
 }
 
-func (a *scanAPI) do(ctx context.Context, method, path string, body io.Reader, out any) error {
-	req, err := a.request(ctx, method, path, body)
+func (a *scanAPI) do(ctx context.Context, token, method, path string, body io.Reader, out any) error {
+	req, err := a.request(ctx, token, method, path, body)
 	if err != nil {
 		return err
 	}
@@ -148,12 +204,18 @@ func (a *scanAPI) send(req *http.Request, out any) error {
 	case resp.StatusCode == http.StatusRequestEntityTooLarge:
 		return errTooLarge
 	}
-	return fmt.Errorf("the server answered %d %s", resp.StatusCode, problem.Message)
+	return &serverError{resp.StatusCode, problem.Message}
 }
 
 // upload sends a file as the multipart field "file", with its length known in
 // advance, which the server requires.
 func (a *scanAPI) upload(ctx context.Context, path, file string, fields map[string]string) error {
+	return a.authorized(ctx, func(token string) error {
+		return a.put(ctx, token, path, file, fields)
+	})
+}
+
+func (a *scanAPI) put(ctx context.Context, token, path, file string, fields map[string]string) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -189,7 +251,7 @@ func (a *scanAPI) upload(ctx context.Context, path, file string, fields map[stri
 	}
 	defer body.timer.Stop()
 
-	req, err := a.request(ctx, http.MethodPut, path, body)
+	req, err := a.request(ctx, token, http.MethodPut, path, body)
 	if err != nil {
 		return err
 	}

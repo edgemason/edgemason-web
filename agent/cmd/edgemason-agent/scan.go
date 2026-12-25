@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -27,6 +28,7 @@ const (
 	startAgain  = "press Start again on the job page to continue"
 	// Copies left by a test that was never finished.
 	abandonedAfter = 7 * 24 * time.Hour
+	uploadRetries  = 5
 )
 
 type scanDeps struct {
@@ -49,13 +51,13 @@ func defaultScanDeps() (scanDeps, error) {
 		return scanDeps{}, err
 	}
 	return scanDeps{
-		goos:     runtime.GOOS,
-		dialogs:  newDialogs(runtime.GOOS),
-		driver:   installedDriver(runtime.GOOS),
-		dataDir:  data,
-		client:   newScanHTTPClient(),
-		checkIn:  60 * time.Second,
-		stall:    2 * time.Minute,
+		goos:      runtime.GOOS,
+		dialogs:   newDialogs(runtime.GOOS),
+		driver:    installedDriver(runtime.GOOS),
+		dataDir:   data,
+		client:    newScanHTTPClient(),
+		checkIn:   60 * time.Second,
+		stall:     2 * time.Minute,
 		lockPoll:  time.Second,
 		retryWait: 2 * time.Second,
 		tokenWait: 10 * time.Second,
@@ -483,6 +485,13 @@ func (r *scanRun) takeTurn(ctx context.Context, waiting func()) (release func(),
 	}
 }
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // removeJobDir deletes a test's folder. Windows keeps the files of a process
 // that was just killed open for a moment, so it tries for a while.
 func removeJobDir(dir string) {
@@ -494,12 +503,53 @@ func removeJobDir(dir string) {
 	}
 }
 
+// newerToken waits a moment for a token other than old to be saved. A second
+// launch writes it just after the server has ended the old one.
+func (r *scanRun) newerToken(ctx context.Context, old string) string {
+	for deadline := time.Now().Add(r.deps.tokenWait); ; {
+		data, err := os.ReadFile(r.tokenFile())
+		if token := string(data); err == nil && token != old && scanTokenPattern.MatchString(token) {
+			return token
+		}
+		if time.Now().After(deadline) {
+			return ""
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(r.deps.tokenWait / 20):
+		}
+	}
+}
+
+// retrying makes an upload again after network trouble, waiting longer each time.
+func (r *scanRun) retrying(ctx context.Context, send func() error) error {
+	err := send()
+	for wait, tries := r.deps.retryWait, 0; tries < uploadRetries && worthRetrying(err); wait, tries = 2*wait, tries+1 {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(wait):
+		}
+		err = send()
+	}
+	return err
+}
+
 // delivery sends results one at a time, beside the pipeline.
 type delivery struct {
-	tasks  chan func()
-	wg     sync.WaitGroup
-	mu     sync.Mutex
-	failed error // the last result the server did not confirm
+	tasks chan func()
+	wg    sync.WaitGroup
+	mu    sync.Mutex
+	// What the server has not confirmed, for the last pass.
+	unsent []unsent
+	failed error // why the last attempt at one of them failed
+}
+
+type unsent struct {
+	name      string
+	send      func() error
+	confirmed func()
 }
 
 func startDelivery() *delivery {
@@ -534,6 +584,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		}
 		r.state = state
 	}
+	r.api.newer = r.newerToken
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	// A cancelled test or a dead token ends everything; anything else does not.
@@ -611,29 +662,36 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 
 	// missing loses an entry once the server has confirmed it.
 	sent := startDelivery()
+	// attempt sends one result; upload makes the request.
+	attempt := func(u unsent, upload func(func() error) error) {
+		if ctx.Err() != nil {
+			return
+		}
+		sent.mu.Lock()
+		early := missing["inputs"] && u.name != "inputs"
+		sent.mu.Unlock()
+		err := errors.New("the test images are not uploaded yet")
+		if !early {
+			err = upload(u.send)
+		}
+		stopOn(err)
+		if err == nil {
+			err = r.state.update(u.confirmed)
+		}
+		sent.mu.Lock()
+		defer sent.mu.Unlock()
+		if err != nil {
+			sent.failed = fmt.Errorf("%s: %w", u.name, err)
+			sent.unsent = append(sent.unsent, u)
+		} else {
+			delete(missing, u.name)
+		}
+	}
 	deliver := func(name string, send func() error, confirmed func()) {
 		sent.tasks <- func() {
-			if ctx.Err() != nil {
-				return
-			}
-			sent.mu.Lock()
-			early := missing["inputs"] && name != "inputs"
-			sent.mu.Unlock()
-			err := errors.New("the test images are not uploaded yet")
-			if !early {
-				err = send()
-			}
-			stopOn(err)
-			if err == nil {
-				err = r.state.update(confirmed)
-			}
-			sent.mu.Lock()
-			defer sent.mu.Unlock()
-			if err != nil {
-				sent.failed = fmt.Errorf("%s: %w", name, err)
-			} else {
-				delete(missing, name)
-			}
+			attempt(unsent{name, send, confirmed}, func(send func() error) error {
+				return r.retrying(ctx, send)
+			})
 		}
 	}
 	queued := r.job.InputsUploaded
@@ -718,6 +776,18 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}
 	close(sent.tasks)
 	sent.wg.Wait()
+	// Everything still missing gets one more try, the images first. A pipeline
+	// that failed ends the test instead.
+	if runErr == nil {
+		last := sent.unsent
+		sent.unsent, sent.failed = nil, nil
+		slices.SortStableFunc(last, func(a, b unsent) int {
+			return cmp.Compare(boolInt(a.name != "inputs"), boolInt(b.name != "inputs"))
+		})
+		for _, u := range last {
+			attempt(u, func(send func() error) error { return send() })
+		}
+	}
 	stopCheckIn()
 	checkIns.Wait()
 	if saveErr != nil {
