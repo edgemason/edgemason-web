@@ -110,16 +110,6 @@ export async function apiPostJson<T>(
   return handleResponse<T>(res);
 }
 
-export async function apiPostFile(path: string, file: File): Promise<{ upload_id: string }> {
-  const fd = new FormData();
-  fd.append("file", file);
-  const res = await fetchWithAuthRetry(path, {
-    method: "POST",
-    body: fd,
-  });
-  return handleResponse<{ upload_id: string }>(res);
-}
-
 export function listDevices(): Promise<{ devices: DeviceSummary[] }> {
   return apiGet<{ devices: DeviceSummary[] }>("/api/v1/devices");
 }
@@ -139,8 +129,6 @@ export function getJobDetail(jobId: number): Promise<JobDetail> {
 export function createJob(
   payload: {
     device_id: number;
-    model_upload_id: string;
-    dataset_upload_id: string;
     limit_latency_ms: number;
     limit_memory_mb: number;
     limit_accuracy_drop: number;
@@ -161,4 +149,8 @@ export function pairDevice(userCode: string): Promise<{ paired: boolean }> {
 
 export function cancelJob(jobId: number): Promise<{ id: number; status: string }> {
   return apiPostJson<{ id: number; status: string }>(`/api/v1/jobs/${jobId}/cancel`, {});
+}
+
+export function createScanToken(jobId: number): Promise<{ token: string; expires_at: string }> {
+  return apiPostJson<{ token: string; expires_at: string }>(`/api/v1/jobs/${jobId}/scan-token`, {});
 }

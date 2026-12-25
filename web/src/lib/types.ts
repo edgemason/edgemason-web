@@ -69,6 +69,11 @@ export interface DeviceAlert {
   silent_for_s: number | null;
 }
 
+/** Where the computer's part of an unfinished test is; null once the test has finished. */
+export type ScanState =
+  | { state: "not_started" | "in_progress" | "link_expired" | "complete" }
+  | { state: "silent"; silent_for_s: number };
+
 export interface JobDetail {
   id: number;
   device_id: number;
@@ -88,6 +93,7 @@ export interface JobDetail {
   winner_recipe: string | null;
   failure_reason: string | null;
   device_alert: DeviceAlert | null;
+  scan: ScanState | null;
   note: string | null;
 }
 
