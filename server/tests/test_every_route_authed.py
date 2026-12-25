@@ -6,6 +6,10 @@ from tests.routes import api_routes
 AGENT_PATHS = {
     "/api/v1/agent/jobs/{job_id}",
     "/api/v1/agent/jobs/{job_id}/progress",
+    "/api/v1/agent/jobs/{job_id}/inputs",
+    "/api/v1/agent/jobs/{job_id}/candidates/{recipe}",
+    "/api/v1/agent/jobs/{job_id}/candidates/{recipe}/outcome",
+    "/api/v1/agent/jobs/{job_id}/fail",
 }
 
 ALLOWLIST_PATHS = AGENT_PATHS | {

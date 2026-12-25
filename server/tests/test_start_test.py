@@ -283,9 +283,10 @@ async def test_t4_every_agent_endpoint_refuses_a_cancelled_job(client: AsyncClie
 
     agent_routes = [r for r in api_routes(app_instance) if r.path.startswith("/api/v1/agent/")]
     assert agent_routes
+    body = {"step": "validating", "status": "skipped", "reason": "x"}  # valid for every endpoint
     for route in agent_routes:
         for method in route.methods:
             path = route.path.replace("{job_id}", str(job_id)).replace("{recipe}", "fp32")
-            resp = await client.request(method, path, json={"step": "validating"}, headers=auth(token))
+            resp = await client.request(method, path, json=body, headers=auth(token))
             assert (resp.status_code, resp.json()["error"]) == (409, "job_not_active"), f"{method} {path}"
     assert (await client.get(f"/api/v1/jobs/{job_id}")).json()["status"] == "cancelled"
