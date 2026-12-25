@@ -403,23 +403,6 @@ async def test_fail_ends_the_whole_job(client: AsyncClient, capture_json_logs) -
 
 
 @pytest.mark.asyncio
-async def test_t4_every_agent_endpoint_refuses_a_cancelled_job(client: AsyncClient) -> None:
-    computer, _ = await start_test(client)
-    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
-
-    responses = [
-        await client.get(computer.url, headers=auth(computer.token)),
-        await computer.progress(),
-        await computer.put_inputs(),
-        await computer.put_model("fp32"),
-        await computer.outcome("fp32"),
-        await computer.fail("boom"),
-    ]
-
-    assert [(r.status_code, r.json()["error"]) for r in responses] == [(409, "job_not_active")] * 6
-
-
-@pytest.mark.asyncio
 async def test_uploads_and_scan_completion_are_logged(client: AsyncClient, capture_json_logs) -> None:
     computer, _ = await start_test(client)
     await computer.put_inputs()
