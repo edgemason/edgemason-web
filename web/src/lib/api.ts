@@ -158,3 +158,7 @@ export function createJob(
 export function pairDevice(userCode: string): Promise<{ paired: boolean }> {
   return apiPostJson<{ paired: boolean }>("/api/v1/pair", { user_code: userCode });
 }
+
+export function cancelJob(jobId: number): Promise<{ id: number; status: string }> {
+  return apiPostJson<{ id: number; status: string }>(`/api/v1/jobs/${jobId}/cancel`, {});
+}
