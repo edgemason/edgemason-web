@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -391,5 +392,175 @@ func TestNothingLeftToDoAsksForNoFiles(t *testing.T) {
 
 	if code != 0 || len(s.starts()) != starts || len(s.dialogs.titles) != 0 || len(s.jobFolders()) != 0 {
 		t.Fatalf("exit %d, windows %q, folders %v: %s", code, s.dialogs.titles, s.jobFolders(), out)
+	}
+}
+
+func (s *fakeServer) callsOf(call string) []received {
+	return s.all(func(c received) bool { return c.call == call })
+}
+
+// accept makes the server take only this token, as after Start again.
+func (s *fakeServer) accept(token string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tokens = []string{token}
+}
+
+// G4: after a 401 the saved token is read again, once.
+func TestARefusedTokenIsReplacedByANewerSavedOne(t *testing.T) {
+	for _, refused := range []string{"POST progress", "PUT inputs", "PUT candidates/int8_k1"} {
+		t.Run(refused, func(t *testing.T) {
+			s := newScanner(t)
+			var once sync.Once
+			s.server.hook = func(call string) {
+				if call != refused {
+					return
+				}
+				once.Do(func() {
+					// What a second launch does.
+					s.server.accept(newToken)
+					s.write(filepath.Join(s.data, "jobs", s.jobFolders()[0], "token"), newToken)
+				})
+			}
+
+			if code, out := s.approved(); code != 0 {
+				t.Fatalf("exit %d: %s", code, out)
+			}
+			if len(s.jobFolders()) != 0 {
+				t.Fatalf("folders = %v", s.jobFolders())
+			}
+		})
+	}
+}
+
+// The server ends the old token before the second launch has saved the new one.
+func TestARefusedTokenWaitsAMomentForTheNewerOne(t *testing.T) {
+	s := newScanner(t)
+	var once sync.Once
+	s.server.hook = func(call string) {
+		if call != "PUT candidates/fp32" {
+			return
+		}
+		once.Do(func() {
+			s.server.accept(newToken)
+			file := filepath.Join(s.data, "jobs", s.jobFolders()[0], "token")
+			time.AfterFunc(30*time.Millisecond, func() { _ = writeAtomically(file, []byte(newToken)) })
+		})
+	}
+
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+func TestASecondRefusalStopsAndKeepsTheFiles(t *testing.T) {
+	s := newScanner(t)
+	var once sync.Once
+	s.server.hook = func(call string) {
+		if call != "PUT inputs" {
+			return
+		}
+		once.Do(func() {
+			s.server.accept("st_someone_else")
+			s.write(filepath.Join(s.data, "jobs", s.jobFolders()[0], "token"), newToken)
+		})
+	}
+
+	code, out := s.approved()
+
+	if code != 1 || !strings.Contains(out, "Start again") || len(s.jobFolders()) != 1 {
+		t.Fatalf("exit %d, folders %v: %s", code, s.jobFolders(), out)
+	}
+	tried := s.server.callsOf("PUT inputs")
+	if len(tried) != 2 || tried[0].token != testScanToken || tried[1].token != newToken {
+		t.Fatalf("attempts = %v", tried)
+	}
+	if slices.Contains(s.server.changes(), "POST fail") {
+		t.Fatalf("the test was failed: %v", s.server.changes())
+	}
+}
+
+// G7: losing the connection does not stop a scan, and uploads work later.
+func TestALostConnectionDuringTheScanIsSurvived(t *testing.T) {
+	s := newScanner(t)
+	s.checkIn = 20 * time.Millisecond
+	s.driver.ScanMs = 300
+	setDown := func(down bool) {
+		s.server.mu.Lock()
+		defer s.server.mu.Unlock()
+		s.server.down = down
+	}
+	var once sync.Once
+	s.server.hook = func(call string) {
+		if s.server.progressOf("42", "scanning") > 0 {
+			once.Do(func() {
+				setDown(true)
+				time.AfterFunc(200*time.Millisecond, func() { setDown(false) })
+			})
+		}
+	}
+
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got := s.server.puts(); len(got) != 6 {
+		t.Fatalf("uploads = %v", got)
+	}
+}
+
+func TestAnUploadIsTriedAgainWithGrowingWaitsAndOnceMoreAtTheEnd(t *testing.T) {
+	for _, c := range []struct {
+		name            string
+		fails, attempts int
+		code            int
+	}{
+		{"the fifth retry works", 5, 6, 0},
+		{"the pass at the end works", 6, 7, 0},
+		{"nothing works", 100, 7, 1},
+	} {
+		for _, call := range []string{"PUT candidates/fp32", "PUT inputs", "POST candidates/int8_k1/outcome"} {
+			t.Run(c.name+", "+call, func(t *testing.T) {
+				s := newScanner(t)
+				s.driver.Skipped = map[string]string{"int8_k1": "too_big"}
+				s.server.fails[call] = c.fails
+
+				code, out := s.approved()
+
+				if code != c.code {
+					t.Fatalf("exit %d: %s", code, out)
+				}
+				tried := s.server.callsOf(call)
+				if len(tried) != c.attempts {
+					t.Fatalf("%d attempts", len(tried))
+				}
+				for i, wait := 1, time.Millisecond; i < 6; i, wait = i+1, wait*2 {
+					if gap := tried[i].at.Sub(tried[i-1].at); gap < wait {
+						t.Errorf("retry %d came after %v, not %v", i, gap, wait)
+					}
+				}
+				// Building carried on, and everything else still arrived.
+				if len(s.server.callsOf("PUT candidates/int8_full")) == 0 {
+					t.Error("int8_full was never sent")
+				}
+				if kept := len(s.jobFolders()) != 0; kept != (c.code != 0) {
+					t.Errorf("folders = %v", s.jobFolders())
+				}
+				if c.code != 0 && !strings.Contains(out, "Start again") {
+					t.Errorf("output: %s", out)
+				}
+			})
+		}
+	}
+}
+
+func TestARefusedUploadIsNotRetriedAtOnce(t *testing.T) {
+	s := newScanner(t)
+	s.server.status["PUT candidates/fp32"] = http.StatusBadRequest
+
+	s.approved()
+
+	// Once, and once more at the end.
+	if n := len(s.server.callsOf("PUT candidates/fp32")); n != 2 {
+		t.Fatalf("%d attempts", n)
 	}
 }

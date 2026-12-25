@@ -29,6 +29,7 @@ type received struct {
 	file   string
 	job    string
 	token  string
+	at     time.Time
 }
 
 // fakeServer plays the agent endpoints of one job.
@@ -62,7 +63,7 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	job, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/agent/jobs/"), "/")
 	call := r.Method + " " + path
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	got := received{call: call, job: job, token: token, fields: map[string]string{}}
+	got := received{call: call, job: job, token: token, at: time.Now(), fields: map[string]string{}}
 	s.mu.Lock()
 	hook, down := s.hook, s.down
 	s.mu.Unlock()
@@ -257,7 +258,9 @@ func (s *scanner) deps() scanDeps {
 		client:   newScanHTTPClient(),
 		checkIn:  s.checkIn,
 		stall:    time.Minute,
-		lockPoll: 10 * time.Millisecond,
+		lockPoll:  10 * time.Millisecond,
+		retryWait: time.Millisecond,
+		tokenWait: 100 * time.Millisecond,
 	}
 }
 

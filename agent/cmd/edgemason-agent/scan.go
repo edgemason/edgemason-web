@@ -38,6 +38,9 @@ type scanDeps struct {
 	checkIn  time.Duration
 	stall    time.Duration
 	lockPoll time.Duration // how often a waiting test looks at the lock
+	// The first pause before an upload is tried again; each next one is double.
+	retryWait time.Duration
+	tokenWait time.Duration // how long a refused token waits for a newer one
 }
 
 func defaultScanDeps() (scanDeps, error) {
@@ -53,7 +56,9 @@ func defaultScanDeps() (scanDeps, error) {
 		client:   newScanHTTPClient(),
 		checkIn:  60 * time.Second,
 		stall:    2 * time.Minute,
-		lockPoll: time.Second,
+		lockPoll:  time.Second,
+		retryWait: 2 * time.Second,
+		tokenWait: 10 * time.Second,
 	}, nil
 }
 
