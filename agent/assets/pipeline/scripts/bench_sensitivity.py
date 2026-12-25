@@ -39,20 +39,20 @@ import onnxruntime as ort  # noqa: E402
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static  # noqa: E402
 import psutil  # noqa: E402
 
-SERVER_ROOT = Path(__file__).resolve().parents[1]
-if str(SERVER_ROOT) not in sys.path:
-    sys.path.insert(0, str(SERVER_ROOT))
+PIPELINE_ROOT = Path(__file__).resolve().parents[1]
+if str(PIPELINE_ROOT) not in sys.path:
+    sys.path.insert(0, str(PIPELINE_ROOT))
 
-from app.optimizer.dataset import ListCalibrationDataReader  # noqa: E402
-from app.optimizer.evaluate import measure_accuracy, measure_top1_top5  # noqa: E402
-from app.optimizer.quantize import EXECUTION_ORDER, build_candidate  # noqa: E402
-from app.optimizer.sensitivity import (  # noqa: E402
+from edgemason_pipeline.dataset import ListCalibrationDataReader  # noqa: E402
+from edgemason_pipeline.evaluate import measure_accuracy, measure_top1_top5  # noqa: E402
+from edgemason_pipeline.quantize import EXECUTION_ORDER, build_candidate  # noqa: E402
+from edgemason_pipeline.sensitivity import (  # noqa: E402
     get_quantizable_nodes,
     run_sensitivity_scan,
 )
 
 try:
-    from app.optimizer.calibration import prepare_calibration_cache  # noqa: E402
+    from edgemason_pipeline.calibration import prepare_calibration_cache  # noqa: E402
 
     HAS_CALIBRATION_MOD = True
 except ImportError:
@@ -61,7 +61,7 @@ except ImportError:
 
 
 class _FailedLayerHandler(logging.Handler):
-    """Captures failed-layer warnings emitted by app.optimizer.sensitivity."""
+    """Captures failed-layer warnings emitted by edgemason_pipeline.sensitivity."""
 
     _PATTERN = re.compile(r"Sensitivity scoring failed for layer (\S+)")
 
@@ -101,7 +101,7 @@ def _git_sha() -> str:
     try:
         res = subprocess.run(
             ["git", "rev-parse", "HEAD"],
-            cwd=SERVER_ROOT,
+            cwd=PIPELINE_ROOT,
             capture_output=True,
             text=True,
             check=True,
@@ -728,7 +728,7 @@ def main() -> None:
         default=True,
     )
     parser.add_argument("--reference", type=Path, default=None)
-    parser.add_argument("--out-dir", type=Path, default=SERVER_ROOT / "benchmarks")
+    parser.add_argument("--out-dir", type=Path, default=PIPELINE_ROOT / "benchmarks")
     args = parser.parse_args()
 
     scan_sig = inspect.signature(run_sensitivity_scan).parameters
@@ -749,7 +749,7 @@ def main() -> None:
         sys.exit(f"Samples not found: {args.samples}")
 
     fail_handler = _FailedLayerHandler()
-    sens_logger = logging.getLogger("app.optimizer.sensitivity")
+    sens_logger = logging.getLogger("edgemason_pipeline.sensitivity")
     sens_logger.addHandler(fail_handler)
 
     try:
