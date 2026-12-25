@@ -35,10 +35,11 @@ fixtures="$repo/agent/assets/pipeline/tests/fixtures"
   tee "$data/i1.out"
 grep -q '"type": "done"' "$data/i1.out"
 
-# The scan command does not exist yet, so a stand-in takes the agent's place and
-# records what the link started it with.
+# A stand-in takes the agent's place for a while: it records exactly what the link
+# started it with.
 os=linux
 [ "$(uname -s)" != Darwin ] || os=darwin
+cp "$agent" "$dist/real-agent"
 rm -f "$agent"
 cp "$dist/stubs/linkstub-$os" "$agent"
 chmod +x "$agent"
@@ -82,4 +83,22 @@ else
   opens gio open
   opens xdg-open
 fi
+# The real agent again: a link makes it ask the server it was installed for,
+# with the link's token.
+rm -f "$agent"
+cp "$dist/real-agent" "$agent"
+log="$dist/requests.log"
+rm -f "$log"
+python3 "$repo/agent/scripts/recordserver.py" "$log" &
+record=$!
+trap 'kill "$server" "$record"; pkill -f "$agent scan" || true' EXIT
+sleep 2
+url="edgemason-agent://scan?job=42&token=st_AbC-123_xyz"
+if [ "$os" = darwin ]; then open "$url"; else xdg-open "$url"; fi
+for _ in $(seq 1 60); do
+  [ -s "$log" ] && break
+  sleep 1
+done
+cat "$log"
+grep -qx "GET /api/v1/agent/jobs/42 Bearer st_AbC-123_xyz" "$log"
 echo "PASS: I1 on $(uname -s) $(uname -m)"

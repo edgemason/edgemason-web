@@ -47,8 +47,9 @@ Pop-Location
 $output
 if ("$output" -notmatch '"type": "done"') { throw 'the pipeline did not run' }
 
-# The scan command does not exist yet, so a stand-in takes the agent's place and
-# records what the link started it with.
+# A stand-in takes the agent's place for a while: it records exactly what the link
+# started it with.
+Copy-Item -Force $agent "$dist\real-agent.exe"
 Copy-Item -Force "$dist\stubs\linkstub-windows.exe" $agent
 $argv = "$env:LOCALAPPDATA\EdgeMason\argv.txt"
 $url = 'edgemason-agent://scan?job=42&token=st_AbC-123_xyz'
@@ -66,5 +67,27 @@ $got
 $delivered = $url.Replace('://scan?', '://scan/?')
 if ($got.Count -ne 2 -or $got[0] -ne 'scan' -or ($got[1] -cne $url -and $got[1] -cne $delivered)) {
     throw 'wrong arguments'
+}
+# The real agent again: a link makes it ask the server it was installed for,
+# with the link's token.
+Start-Sleep -Seconds 2  # the stand-in has to be gone before its file is replaced
+Copy-Item -Force "$dist\real-agent.exe" $agent
+$log = "$dist\requests.log"
+$record = Start-Process python -PassThru -WindowStyle Hidden `
+    -ArgumentList "`"$repo\agent\scripts\recordserver.py`"", "`"$log`""
+try {
+    Start-Sleep -Seconds 3
+    Start-Process $url
+    foreach ($second in 1..60) {
+        if (Test-Path $log) { break }
+        Start-Sleep -Seconds 1
+    }
+    if (-not (Test-Path $log)) { throw 'the agent did not reach the server within 60 s' }
+    Get-Content $log
+    if (@(Get-Content $log)[0] -cne 'GET /api/v1/agent/jobs/42 Bearer st_AbC-123_xyz') { throw 'wrong request' }
+}
+finally {
+    Stop-Process -Id $record.Id
+    Get-Process edgemason-agent -ErrorAction SilentlyContinue | Stop-Process -Force  # its message window
 }
 "PASS: I1 on Windows"
