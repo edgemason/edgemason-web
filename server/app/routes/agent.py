@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,7 +16,13 @@ from app.db import get_db
 from app.errors import ProblemError
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, Report, User
-from app.optimizer.rank import MENU, PREFERENCE_ORDER, PROGRESS_STAGES_BEFORE_CANDIDATES
+from app.optimizer.job_events import log_job_finished
+from app.optimizer.rank import (
+    MENU,
+    PREFERENCE_ORDER,
+    PROGRESS_STAGES_BEFORE_CANDIDATES,
+    finalize_if_done,
+)
 from app.routes.jobs import ACTIVE_JOB_STATUSES, is_scan_complete
 from app.security import hash_scan_token
 from app.storage import move_to_job_dir, safe_unlink, stream_upload_to_tmp
@@ -37,6 +43,15 @@ _STEPS = {
 class ProgressRequest(BaseModel):
     step: Literal["waiting", "validating", "baseline", "scanning", "building"]
     recipe: Literal[tuple(MENU)] | None = None
+
+
+class OutcomeRequest(BaseModel):
+    status: Literal["skipped", "failed"]
+    reason: str = Field(min_length=1)
+
+
+class FailRequest(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
 
 
 async def _resolve_scan_job(
@@ -121,6 +136,10 @@ def _mark_running(job: Job) -> bool:
 
 def _log_started(job: Job) -> None:
     log_event(logger, logging.INFO, "scan_started", "Computer started preparing the job", job_id=job.id)
+
+
+def _log_scan_completed(job: Job) -> None:
+    log_event(logger, logging.INFO, "scan_completed", "Computer has delivered everything", job_id=job.id)
 
 
 async def _job_candidates(db: AsyncSession, job_id: int) -> list[JobCandidate]:
@@ -228,13 +247,80 @@ async def put_candidate(
         cand.artifact_path = str(path)
         cand.accuracy, cand.accuracy_top5, cand.accuracy_drop = accuracy, top5, drop
         first = _mark_running(job)
+        completed = is_scan_complete(candidates)
         await db.commit()
     finally:
         safe_unlink(tmp_path)
 
     if first:
         _log_started(job)
+    log_event(
+        logger,
+        logging.INFO,
+        "candidate_uploaded",
+        f"Computer uploaded {recipe}",
+        job_id=job.id,
+        recipe=recipe,
+        size_bytes=size_bytes,
+    )
+    if completed:
+        _log_scan_completed(job)
     return {"stored": True}
+
+
+@router.post("/{job_id}/candidates/{recipe}/outcome")
+async def report_outcome(
+    job_id: int,
+    recipe: Literal[tuple(MENU)],
+    body: OutcomeRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """A candidate the computer will never send a file for."""
+    job = await _resolve_scan_job(request, db, job_id, lock=True)
+    candidates = await _job_candidates(db, job.id)
+    cand = next((c for c in candidates if c.recipe == recipe), None)
+    if cand is None or not _is_open(cand):
+        await db.commit()
+        return {"stored": False}
+
+    cand.status = body.status
+    if body.status == "skipped":
+        cand.skip_reason = body.reason[:500]
+    else:
+        cand.failure_reason = body.reason[:500]
+    cand.finished_at = datetime.now(UTC)
+    first = _mark_running(job)
+    completed = is_scan_complete(candidates)
+    _, candidates, finished = await finalize_if_done(db, job.id)  # may be the last open result
+    await db.commit()
+
+    if first:
+        _log_started(job)
+    if completed:
+        _log_scan_completed(job)
+    if finished:
+        log_job_finished(job, candidates)
+    return {"stored": True}
+
+
+@router.post("/{job_id}/fail")
+async def fail_job(
+    job_id: int,
+    body: FailRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """The computer cannot go on, for example because of a corrupt calibration image."""
+    job = await _resolve_scan_job(request, db, job_id, lock=True)
+    job.status = "failed"
+    job.failure_reason = body.reason
+    job.progress_label = "failed"
+    job.finished_at = datetime.now(UTC)
+    candidates = await _job_candidates(db, job.id)
+    await db.commit()
+    log_job_finished(job, candidates)
+    return {"id": job.id, "status": job.status}
 
 
 @router.post("/{job_id}/progress")
