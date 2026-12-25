@@ -50,6 +50,17 @@ jobs:
         working-directory: server
         run: uv run pytest
 
+  pipeline-tests:
+    name: Pipeline tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Test the scan pipeline
+        run: mise run pipeline:test
+
   agent-tests:
     name: Agent tests
     runs-on: ubuntu-24.04-arm
