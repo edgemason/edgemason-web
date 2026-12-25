@@ -62,6 +62,12 @@ class Agent:
         raise Stopped
 
 
+def _discard(path: Path) -> None:
+    # A file that can't be removed must not end the scan.
+    with contextlib.suppress(OSError):
+        path.unlink(missing_ok=True)
+
+
 def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
     """The sequence the server's run_job used; returns the eval warnings."""
     work_dir: Path = args.work_dir
@@ -130,7 +136,7 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                         recipe, out_path.stat().st_size, args.ram_available_mb, None
                     )
                 if skip is not None:
-                    out_path.unlink(missing_ok=True)
+                    _discard(out_path)
                     result = {"status": "skipped", "reason": skip}
                 else:
                     accuracy, top5 = (
@@ -147,7 +153,7 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                     }
             except Exception as exc:
                 logger.exception("Candidate %s failed", recipe)
-                out_path.unlink(missing_ok=True)
+                _discard(out_path)
                 result = {"status": "failed", "reason": str(exc)}
             agent.ask("candidate", recipe=recipe, **result)
 
