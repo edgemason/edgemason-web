@@ -12,6 +12,7 @@ from app.main import create_app
 from app.models import Job
 from tests.conftest import pair_device, set_auth_user
 from tests.job_seed import auth, seed_job
+from tests.routes import api_routes
 
 RECIPES = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
 
@@ -219,3 +220,72 @@ async def test_t2_a_new_token_makes_the_old_one_fail_at_once(client: AsyncClient
     refused = await client.get(f"/api/v1/agent/jobs/{job_id}", headers=auth(old))
     assert (refused.status_code, refused.json()["error"]) == (401, "invalid_scan_token")
     assert (await client.get(f"/api/v1/agent/jobs/{job_id}", headers=auth(new))).status_code == 200
+
+
+async def progress(client: AsyncClient, job_id: int, token: str, step: str, recipe: str | None = None):
+    body = {"step": step} if recipe is None else {"step": step, "recipe": recipe}
+    return await client.post(f"/api/v1/agent/jobs/{job_id}/progress", json=body, headers=auth(token))
+
+
+async def started_job(client: AsyncClient) -> tuple[int, str]:
+    device_id, _ = await pair_device(client, "alice")
+    job_id = await create_job(client, device_id)
+    return job_id, await scan_token(client, job_id)
+
+
+@pytest.mark.asyncio
+async def test_u8_progress_starts_the_job_and_its_number_never_goes_down(
+    client: AsyncClient, capture_json_logs
+) -> None:
+    job_id, token = await started_job(client)
+
+    seen = []
+    for step, recipe in [
+        ("waiting", None),
+        ("validating", None),
+        ("baseline", None),
+        ("scanning", None),
+        ("building", "fp32"),
+        ("building", "int8_k2"),
+        ("validating", None),  # a resumed scan checks the files again
+    ]:
+        assert (await progress(client, job_id, token, step, recipe)).status_code == 200
+        detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
+        seen.append((detail["status"], detail["progress_current"], detail["progress_label"]))
+
+    assert seen == [
+        ("running", 0, "waiting for another test on your computer"),
+        ("running", 0, "validating dataset images"),
+        ("running", 1, "measuring baseline fp32 accuracy"),
+        ("running", 2, "running layer sensitivity scan"),
+        ("running", 3, "building and measuring fp32"),
+        ("running", 5, "building and measuring int8_k2"),
+        ("running", 5, "validating dataset images"),
+    ]
+    (started,) = capture_json_logs.events("scan_started")
+    assert (started["level"], started["job_id"]) == ("INFO", job_id)
+    assert token not in "\n".join(capture_json_logs.raw_lines)
+
+
+@pytest.mark.asyncio
+async def test_progress_rejects_an_unknown_step_or_recipe(client: AsyncClient) -> None:
+    job_id, token = await started_job(client)
+
+    assert (await progress(client, job_id, token, "dancing")).status_code == 422
+    assert (await progress(client, job_id, token, "building", "int4")).status_code == 422
+    assert (await client.get(f"/api/v1/jobs/{job_id}")).json()["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_t4_every_agent_endpoint_refuses_a_cancelled_job(client: AsyncClient, app_instance) -> None:
+    job_id, token = await started_job(client)
+    await client.post(f"/api/v1/jobs/{job_id}/cancel")
+
+    agent_routes = [r for r in api_routes(app_instance) if r.path.startswith("/api/v1/agent/")]
+    assert agent_routes
+    for route in agent_routes:
+        for method in route.methods:
+            path = route.path.replace("{job_id}", str(job_id)).replace("{recipe}", "fp32")
+            resp = await client.request(method, path, json={"step": "validating"}, headers=auth(token))
+            assert (resp.status_code, resp.json()["error"]) == (409, "job_not_active"), f"{method} {path}"
+    assert (await client.get(f"/api/v1/jobs/{job_id}")).json()["status"] == "cancelled"

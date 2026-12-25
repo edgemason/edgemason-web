@@ -1,9 +1,14 @@
-from fastapi.routing import APIRoute
-
 from app.auth import current_user
 from app.main import create_app
+from tests.routes import api_routes
 
-ALLOWLIST_PATHS = {
+# The user's computer has no login: each of these checks the job's scan token itself.
+AGENT_PATHS = {
+    "/api/v1/agent/jobs/{job_id}",
+    "/api/v1/agent/jobs/{job_id}/progress",
+}
+
+ALLOWLIST_PATHS = AGENT_PATHS | {
     "/healthz",
     "/livez",
     # Pi device-code / device-token endpoints
@@ -26,9 +31,12 @@ def test_every_route_is_allowlisted_or_requires_current_user() -> None:
     app = create_app(start_worker=False)
     unprotected: list[str] = []
 
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
+    routes = list(api_routes(app))
+    # Guards against this test silently seeing no routes at all.
+    assert "/api/v1/jobs" in {route.path for route in routes}
+    assert {route.path for route in routes if route.path.startswith("/api/v1/agent/")} == AGENT_PATHS
+
+    for route in routes:
         if route.path in ALLOWLIST_PATHS:
             continue
         deps = [dep.call for dep in route.dependant.dependencies]
