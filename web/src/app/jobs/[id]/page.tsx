@@ -7,6 +7,8 @@ import { PipelineRegister } from "@/components/pipeline-register";
 import { ResultCharts } from "@/components/result-charts";
 import { ResultSummary } from "@/components/result-summary";
 import { ResultsTable } from "@/components/results-table";
+import { ScanNotice } from "@/components/scan-notice";
+import { openAgent } from "@/lib/agent";
 import { cancelJob, getJobDetail } from "@/lib/api";
 import type { DeviceAlert, JobDetail } from "@/lib/types";
 import { useAuthReady } from "@/lib/use-auth-ready";
@@ -31,6 +33,8 @@ export default function JobDetailPage() {
   const [cancelConfirm, setCancelConfirm] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const authReady = useAuthReady();
 
   useEffect(() => {
@@ -84,6 +88,28 @@ export default function JobDetailPage() {
 
   const finished = job.status !== "pending" && job.status !== "running";
 
+  const scanState = job.scan?.state;
+  // While the computer isn't working, "testing" and its progress bar would be untrue.
+  const computerIdle = scanState === "not_started" || scanState === "silent" || scanState === "link_expired";
+  const launchLabel =
+    scanState === "not_started"
+      ? "Open EdgeMason"
+      : scanState === "silent" || scanState === "link_expired"
+        ? "Start again"
+        : null;
+
+  async function handleOpen() {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      await openAgent(jobId);
+    } catch (err) {
+      setOpenError(err instanceof Error ? err.message : "Failed to open EdgeMason");
+    } finally {
+      setOpening(false);
+    }
+  }
+
   async function handleCancel() {
     setCancelling(true);
     setCancelError(null);
@@ -116,8 +142,15 @@ export default function JobDetailPage() {
         </div>
       )}
 
+      {job.scan && <ScanNotice scan={job.scan} />}
+
       {!finished && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+          {launchLabel && !cancelConfirm && (
+            <button type="button" disabled={opening} onClick={() => void handleOpen()} className="btn">
+              {opening ? "Opening…" : launchLabel}
+            </button>
+          )}
           {!cancelConfirm ? (
             <button
               type="button"
@@ -133,6 +166,7 @@ export default function JobDetailPage() {
             <div className="box flex flex-wrap items-center justify-center gap-3 text-[14px]">
               <span className="text-ink">
                 Cancel this test? Results measured so far are kept, but no best version is picked.
+                {scanState === "in_progress" && " Your computer stops within about a minute."}
               </span>
               <button
                 type="button"
@@ -155,13 +189,14 @@ export default function JobDetailPage() {
               </button>
             </div>
           )}
+          {openError && launchLabel && <span className="text-[13px] text-mark">{openError}</span>}
           {cancelError && <span className="text-[13px] text-mark">{cancelError}</span>}
         </div>
       )}
 
       {job.note && <p className="mt-4 text-center text-[13px] text-measure">{job.note}</p>}
 
-      <ResultSummary job={job} />
+      {!computerIdle && <ResultSummary job={job} />}
       <ResultCharts job={job} />
 
       <details className="box mt-4">
