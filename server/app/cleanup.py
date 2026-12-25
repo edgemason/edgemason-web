@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import logging
 from pathlib import Path
 import shutil
+import sys
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.logs import log_event
 from app.models import Job, JobCandidate
 from app.optimizer.job_events import log_job_finished
+from app.storage import sweep_stale_tmp
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +30,12 @@ def _log_deleted(job_id: int, reason: str) -> None:
 
 
 def _log_failed(message: str, job_id: int | None = None) -> None:
-    """Call from an except block, or for something cleanup will not touch."""
-    log_event(logger, logging.WARNING, "cleanup_failed", message, job_id=job_id)
+    """For something cleanup could not do or will not touch; keeps the exception, if any."""
+    logger.warning(
+        message,
+        exc_info=sys.exc_info()[0] is not None,
+        extra={"event": "cleanup_failed", "fields": {"job_id": job_id}},
+    )
 
 
 def _delete_inputs(artifact_dir: Path, job_id: int) -> None:
@@ -129,6 +135,7 @@ async def run_cleanup(
     artifact_dir: Path,
     *,
     unfinished_job_days: int = 7,
+    tmp_max_age_hours: int = 24,
 ) -> None:
     """One pass: close abandoned tests, then tidy the folders of finished ones.
 
@@ -142,7 +149,15 @@ async def run_cleanup(
             )
         ).scalars().all()
     for job_id in abandoned:
-        await _close_abandoned(session_maker, artifact_dir, job_id, unfinished_job_days)
+        try:
+            await _close_abandoned(session_maker, artifact_dir, job_id, unfinished_job_days)
+        except Exception:
+            _log_failed("Could not close an unfinished job", job_id)
 
     for job_id in _job_folder_ids(artifact_dir):
-        await _tidy_job_folder(session_maker, artifact_dir, job_id)
+        try:
+            await _tidy_job_folder(session_maker, artifact_dir, job_id)
+        except Exception:
+            _log_failed("Could not tidy a job folder", job_id)
+
+    sweep_stale_tmp(artifact_dir, max_age_hours=tmp_max_age_hours)
