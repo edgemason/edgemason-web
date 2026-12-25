@@ -61,5 +61,10 @@ if (-not (Test-Path $argv)) { throw 'the link did not start the agent within 60 
 $got = Get-Content $argv
 "the link started the agent with:"
 $got
-if (($got -join '|') -ne "scan|$url") { throw 'wrong arguments' }
+# Windows puts "/" after the action when it opens a link, so "scan" has to accept
+# both "edgemason-agent://scan?..." and "edgemason-agent://scan/?...".
+$delivered = $url.Replace('://scan?', '://scan/?')
+if ($got.Count -ne 2 -or $got[0] -ne 'scan' -or ($got[1] -cne $url -and $got[1] -cne $delivered)) {
+    throw 'wrong arguments'
+}
 "PASS: I1 on Windows"

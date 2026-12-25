@@ -232,7 +232,7 @@ func TestInstallRefusesUnsupportedComputers(t *testing.T) {
 			}
 			r := newRelease(t)
 			r.publish("1")
-			env := []string{"PROCESSOR_ARCHITECTURE=ARM64", "PROCESSOR_ARCHITEW6432="}
+			env := []string{"PROCESSOR_ARCHITECTURE=ARM64"}
 			if !onWindows {
 				env = []string{shim(t, tc.commands)}
 			}
