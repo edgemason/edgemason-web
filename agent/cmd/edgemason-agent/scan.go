@@ -382,6 +382,17 @@ func (r *scanRun) takeTurn(ctx context.Context, waiting func()) (release func(),
 	}
 }
 
+// removeJobDir deletes a test's folder. Windows keeps the files of a process
+// that was just killed open for a moment, so it tries for a while.
+func removeJobDir(dir string) {
+	for range 50 {
+		if os.RemoveAll(dir) == nil {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
 // delivery sends results one at a time, beside the pipeline.
 type delivery struct {
 	tasks  chan func()
@@ -454,7 +465,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 	})
 	switch {
 	case errors.Is(err, errJobNotActive):
-		_ = os.RemoveAll(dir)
+		removeJobDir(dir)
 		return errJobNotActive
 	case errors.Is(err, errBadToken):
 		return fmt.Errorf("%w; %s", err, startAgain)
@@ -530,11 +541,12 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 	// Everything confirmed: a check-in that then found the test finished is fine.
 	if len(missing) == 0 {
 		fmt.Fprintln(r.stdout, "Everything was uploaded. Your Pi does the rest; see the job page.")
-		return os.RemoveAll(dir)
+		removeJobDir(dir)
+		return nil
 	}
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, errJobNotActive):
-		_ = os.RemoveAll(dir)
+		removeJobDir(dir)
 		return errJobNotActive
 	case cause != nil:
 		return fmt.Errorf("%w; %s", cause, startAgain)
@@ -554,7 +566,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 	if err := r.api.fail(context.Background(), reason); err != nil && !errors.Is(err, errJobNotActive) {
 		return fmt.Errorf("%s (the server could not be told: %v); %s", reason, err, startAgain)
 	}
-	_ = os.RemoveAll(dir)
+	removeJobDir(dir)
 	return fmt.Errorf("this test failed: %s", reason)
 }
 

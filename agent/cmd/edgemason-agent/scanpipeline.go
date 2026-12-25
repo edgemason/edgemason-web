@@ -48,7 +48,8 @@ type driverMessage struct {
 }
 
 // runDriver runs the driver until it ends, calling handle for every message and
-// answering "continue" to those that wait. Cancelling ctx kills it. The result
+// answering "continue" to those that wait. Cancelling ctx kills it and its
+// workers. The result
 // is nil only after "done"; a problem the driver reported is a driverError.
 func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle func(driverMessage)) error {
 	cmd, err := driver(args...)
@@ -67,10 +68,13 @@ func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle
 	stderr := &tail{}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 10 * time.Second
-	if err := cmd.Start(); err != nil {
+	kill, err := startTree(cmd)
+	if err != nil {
 		return fmt.Errorf("start the pipeline: %w", err)
 	}
-	stopKill := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	// Also when the driver ends by itself: a crashed one leaves workers behind.
+	defer kill()
+	stopKill := context.AfterFunc(ctx, kill)
 	defer stopKill()
 
 	var done bool
