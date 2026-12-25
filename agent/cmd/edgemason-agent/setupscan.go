@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/linkreg"
@@ -83,16 +82,9 @@ func setUpScan(ctx context.Context, server string, stdout io.Writer, deps setupS
 	if err := linkreg.Register(ctx, deps.goos, exe, deps.run); err != nil {
 		return fmt.Errorf("register the edgemason-agent link: %w", err)
 	}
-	if deps.goos == "linux" && !hasFileWindowProgram() {
+	if deps.goos == "linux" && !onPath(append(zenityPrograms, "kdialog")...) {
 		fmt.Fprintln(stdout, "Warning: no program for file windows was found. Please install zenity"+
 			" (for example: sudo apt install zenity) or kdialog before starting a test.")
 	}
 	return nil
-}
-
-func hasFileWindowProgram() bool {
-	return slices.ContainsFunc([]string{"zenity", "matedialog", "qarma", "kdialog"}, func(name string) bool {
-		_, err := exec.LookPath(name)
-		return err == nil
-	})
 }
