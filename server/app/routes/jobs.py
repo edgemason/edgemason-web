@@ -237,10 +237,62 @@ async def list_jobs(
     }
 
 
+def compute_device_alert(
+    now: datetime,
+    job: Job,
+    cands: list[JobCandidate],
+    device_last_seen_at: datetime | None,
+    other_running_cands: list[JobCandidate],
+    *,
+    benchmark_silent_after_s: int = 20 * 60,
+    device_offline_after_s: int = 3 * 60,
+) -> dict[str, str | int | None] | None:
+    if job.status != "running":
+        return None
+
+    running_on_pi = [
+        c
+        for c in cands
+        if c.status == "running" and c.artifact_path is not None and c.benchmark_started_at is not None
+    ]
+    if running_on_pi:
+        cand = running_on_pi[0]
+        assert cand.benchmark_started_at is not None
+        ref = (
+            max(cand.benchmark_started_at, device_last_seen_at)
+            if device_last_seen_at is not None
+            else cand.benchmark_started_at
+        )
+        silent_s = max(0, int((now - ref).total_seconds()))
+        if silent_s > benchmark_silent_after_s:
+            return {"kind": "benchmark_silent", "silent_for_s": silent_s}
+        return None
+
+    for other in other_running_cands:
+        if (
+            other.status == "running"
+            and other.artifact_path is not None
+            and other.benchmark_started_at is not None
+            and (now - other.benchmark_started_at).total_seconds() <= benchmark_silent_after_s
+        ):
+            return None
+
+    has_waiting_artifact = any(c.status == "pending" and c.artifact_path is not None for c in cands)
+    if has_waiting_artifact:
+        if device_last_seen_at is None:
+            return {"kind": "device_offline", "silent_for_s": None}
+        offline_s = max(0, int((now - device_last_seen_at).total_seconds()))
+        if offline_s > device_offline_after_s:
+            return {"kind": "device_offline", "silent_for_s": offline_s}
+
+    return None
+
+
 @router.get("/{job_id}")
 async def get_job_detail(
     job_id: int,
     user: CurrentUser,
+    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
 
@@ -257,6 +309,37 @@ async def get_job_detail(
             .order_by(JobCandidate.id.asc())
         )
     ).scalars().all()
+
+    device_last_seen_at = (
+        await db.execute(select(Device.last_seen_at).where(Device.id == job.device_id))
+    ).scalar_one_or_none()
+    other_running_cands = list(
+        (
+            await db.execute(
+                select(JobCandidate)
+                .join(Job, Job.id == JobCandidate.job_id)
+                .where(
+                    Job.device_id == job.device_id,
+                    JobCandidate.job_id != job.id,
+                    JobCandidate.status == "running",
+                    JobCandidate.artifact_path.is_not(None),
+                    JobCandidate.benchmark_started_at.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    cfg = request.app.state.settings
+    device_alert = compute_device_alert(
+        datetime.now(UTC),
+        job,
+        list(cands),
+        device_last_seen_at,
+        other_running_cands,
+        benchmark_silent_after_s=cfg.benchmark_silent_after_min * 60,
+        device_offline_after_s=cfg.device_offline_after_min * 60,
+    )
 
     return {
         "id": job.id,
@@ -295,9 +378,11 @@ async def get_job_detail(
         "winner_candidate_id": job.winner_candidate_id,
         "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
+        "device_alert": device_alert,
         "note": (
             AWAITING_DEVICE_NOTE
-            if any(c.status in ("pending", "running") for c in cands)
+            if job.status in ("pending", "running")
+            and any(c.status in ("pending", "running") for c in cands)
             else None
         ),
     }
@@ -344,13 +429,16 @@ async def cancel_job(
 ) -> dict:
 
     job = (
-        await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
+        await db.execute(
+            select(Job).where(Job.id == job_id, Job.owner_id == user.id).with_for_update()
+        )
     ).scalar_one_or_none()
     if job is None:
         raise ProblemError(404, "job_not_found", "Job not found")
 
     if job.status in ("pending", "running"):
         job.status = "cancelled"
+        job.progress_label = "cancelled by user"
         if job.finished_at is None:
             job.finished_at = datetime.now(UTC)
         await db.commit()

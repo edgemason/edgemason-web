@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import logging
 from pathlib import Path
 from typing import Literal
 
@@ -10,15 +11,132 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
+from app.logs import log_event
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
 from app.optimizer.job_events import log_job_finished
-from app.optimizer.rank import select_winner
+from app.optimizer.rank import finalize_if_done
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
 
 router = APIRouter(prefix="/api/v1", tags=["work"])
+logger = logging.getLogger(__name__)
+
+MAX_CANDIDATE_RETRIES = 3  # first run + 3 retries = 4 attempts max before skipping
+
+
+async def _recover_dead_candidates(db: AsyncSession, device_id: int, now: datetime) -> None:
+    job_ids = list(
+        (
+            await db.execute(
+                select(Job.id)
+                .join(JobCandidate, JobCandidate.job_id == Job.id)
+                .where(
+                    Job.device_id == device_id,
+                    Job.status == "running",
+                    JobCandidate.status == "running",
+                    JobCandidate.artifact_path.is_not(None),
+                    JobCandidate.benchmark_started_at.is_not(None),
+                )
+                .distinct()
+                .order_by(Job.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not job_ids:
+        return
+
+    # Lock order: job rows first in id order, then candidate rows in id order.
+    jobs = {
+        j.id: j
+        for j in (
+            await db.execute(
+                select(Job)
+                .where(Job.id.in_(job_ids))
+                .order_by(Job.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    }
+    cands = list(
+        (
+            await db.execute(
+                select(JobCandidate)
+                .where(
+                    JobCandidate.job_id.in_(job_ids),
+                    JobCandidate.status == "running",
+                    JobCandidate.artifact_path.is_not(None),
+                    JobCandidate.benchmark_started_at.is_not(None),
+                )
+                .order_by(JobCandidate.id.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    events_to_log: list[tuple[str, str, dict]] = []
+    dropped_job_ids: set[int] = set()
+    for cand in cands:
+        job = jobs.get(cand.job_id)
+        if job is None or job.device_id != device_id or job.status != "running":
+            continue
+        if cand.retry_count < MAX_CANDIDATE_RETRIES:
+            cand.status = "pending"
+            cand.retry_count += 1
+            cand.benchmark_started_at = None
+            events_to_log.append(
+                (
+                    "candidate_requeued",
+                    f"Requeued dead candidate {cand.recipe} (retry {cand.retry_count})",
+                    {
+                        "job_id": cand.job_id,
+                        "candidate_id": cand.id,
+                        "device_id": device_id,
+                        "recipe": cand.recipe,
+                        "retry_count": cand.retry_count,
+                    },
+                )
+            )
+        else:
+            cand.status = "skipped"
+            cand.skip_reason = "device_stopped_responding"
+            cand.finished_at = now
+            dropped_job_ids.add(cand.job_id)
+            events_to_log.append(
+                (
+                    "candidate_dropped",
+                    f"Dropped dead candidate {cand.recipe} after {cand.retry_count} retries",
+                    {
+                        "job_id": cand.job_id,
+                        "candidate_id": cand.id,
+                        "device_id": device_id,
+                        "recipe": cand.recipe,
+                        "retry_count": cand.retry_count,
+                    },
+                )
+            )
+
+    finished_to_log: list[tuple[Job, list[JobCandidate]]] = []
+    for jid in sorted(dropped_job_ids):
+        fin_job, fin_cands, became_final = await finalize_if_done(db, jid)
+        if became_final and fin_job is not None:
+            finished_to_log.append((fin_job, fin_cands))
+
+    await db.commit()
+
+    for ev_name, msg, fields in events_to_log:
+        log_event(logger, logging.WARNING, ev_name, msg, **fields)
+    for fin_job, fin_cands in finished_to_log:
+        log_job_finished(fin_job, fin_cands)
 
 
 class MeasurementRequest(BaseModel):
@@ -95,6 +213,7 @@ async def fetch_work(
 
     now = datetime.now(UTC)
     device.last_seen_at = now
+    await _recover_dead_candidates(db, device.id, now)
 
     stmt = (
         select(JobCandidate, Job)
@@ -204,6 +323,9 @@ async def upload_measurement(
     now = datetime.now(UTC)
     device.last_seen_at = now
 
+    # Lock order: job row first, then candidate row.
+    await db.execute(select(Job.id).where(Job.id == job.id).with_for_update())
+
     cand = (
         await db.execute(
             select(JobCandidate)
@@ -231,19 +353,9 @@ async def upload_measurement(
         cand.failure_reason = body.failure_reason or "bench_crash"
         cand.finished_at = now
 
-    all_cands = (
-        await db.execute(
-            select(JobCandidate).where(JobCandidate.job_id == job.id).order_by(JobCandidate.id.asc())
-        )
-    ).scalars().all()
-
-    still_pending = any(c.status in ("pending", "running") for c in all_cands)
-    became_final = False
-    if not still_pending and job.status == "running":
-        select_winner(job, list(all_cands))
-        became_final = True
+    locked_job, all_cands, became_final = await finalize_if_done(db, job.id)
 
     await db.commit()
     if became_final:
-        log_job_finished(job, all_cands)
+        log_job_finished(locked_job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})
