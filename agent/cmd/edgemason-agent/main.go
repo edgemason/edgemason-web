@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
@@ -15,6 +16,19 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runOn(runtime.GOOS, args, stdout, stderr)
+}
+
+// runOn refuses the Raspberry Pi commands on other systems, where the agent is
+// only used to prepare models.
+func runOn(goos string, args []string, stdout, stderr io.Writer) int {
+	if goos != "linux" && len(args) > 0 {
+		switch args[0] {
+		case "doctor", "pair", "report", "setup", "work":
+			fmt.Fprintln(stderr, "This command only runs on a Raspberry Pi.")
+			return 2
+		}
+	}
 	return runWithSource(args, doctor.RealSource{}, stdout, stderr)
 }
 
