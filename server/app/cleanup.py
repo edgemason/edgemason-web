@@ -106,7 +106,43 @@ def _job_folder_ids(artifact_dir: Path) -> list[int]:
     )
 
 
-async def run_cleanup(session_maker: async_sessionmaker[AsyncSession], artifact_dir: Path) -> None:
-    """One pass. Works from the folders on disk, so an interrupted pass repairs itself."""
+async def _close_abandoned(
+    session_maker: async_sessionmaker[AsyncSession], artifact_dir: Path, job_id: int, days: int
+) -> None:
+    async with session_maker() as db:
+        job = (await db.execute(select(Job).where(Job.id == job_id).with_for_update())).scalar_one()
+        if job.status not in ACTIVE_JOB_STATUSES:  # finished since it was listed
+            return
+        job.status = "failed"
+        job.failure_reason = f"This test wasn't finished within {days} days."
+        job.progress_label = "failed"
+        job.finished_at = datetime.now(UTC)
+        candidates = (
+            await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+        ).scalars().all()
+        await db.commit()
+    job_ended(artifact_dir, job, candidates)
+
+
+async def run_cleanup(
+    session_maker: async_sessionmaker[AsyncSession],
+    artifact_dir: Path,
+    *,
+    unfinished_job_days: int = 7,
+) -> None:
+    """One pass: close abandoned tests, then tidy the folders of finished ones.
+
+    Works from the folders on disk, so an interrupted pass repairs itself.
+    """
+    cutoff = datetime.now(UTC) - timedelta(days=unfinished_job_days)
+    async with session_maker() as db:
+        abandoned = (
+            await db.execute(
+                select(Job.id).where(Job.status.in_(ACTIVE_JOB_STATUSES), Job.created_at <= cutoff)
+            )
+        ).scalars().all()
+    for job_id in abandoned:
+        await _close_abandoned(session_maker, artifact_dir, job_id, unfinished_job_days)
+
     for job_id in _job_folder_ids(artifact_dir):
         await _tidy_job_folder(session_maker, artifact_dir, job_id)

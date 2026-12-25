@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cleanup import job_ended
+from app.cleanup import ACTIVE_JOB_STATUSES, job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
@@ -326,7 +326,9 @@ async def upload_measurement(
     device.last_seen_at = now
 
     # Lock order: job row first, then candidate row.
-    await db.execute(select(Job.id).where(Job.id == job.id).with_for_update())
+    job_status = (
+        await db.execute(select(Job.status).where(Job.id == job.id).with_for_update())
+    ).scalar_one()
 
     cand = (
         await db.execute(
@@ -339,7 +341,8 @@ async def upload_measurement(
         raise ProblemError(404, "candidate_not_found", "Candidate not found")
 
     # Cleanup drops the model of a job that ended long ago; such a result has nothing to keep.
-    if cand.status != "running" or cand.artifact_path is None:
+    cleaned_up = job_status not in ACTIVE_JOB_STATUSES and cand.artifact_path is None
+    if cand.status != "running" or cleaned_up:
         raise ProblemError(409, "stale_measurement", "Candidate is not currently running")
 
     if body.status == "completed":
