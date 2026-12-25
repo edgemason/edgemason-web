@@ -11,6 +11,11 @@ The driver waits for {"action": "continue"} or {"action": "stop"} after every
 
 With --check-only nothing is asked and nothing is built.
 
+To resume, --ranking-file names a JSON file with an earlier "ranking", which is
+used instead of scanning, and --only lists the recipes still to build. With
+nothing to build, one "building" breakpoint without a recipe says where the
+prepared test images are.
+
 The last message needs no answer: done (with eval_warnings), stopped, or error
 (with reason, exit code 1). Logs go to --log-file.
 """
@@ -22,7 +27,10 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import signal
 import sys
+import threading
+import time
 from typing import TextIO
 
 from edgemason_pipeline.calibration import prepare_calibration_cache
@@ -68,10 +76,44 @@ def _discard(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+def _remove_leftovers(work_dir: Path) -> None:
+    """A killed run leaves temporary files; some would make this scan score nothing."""
+    for pattern in ("_sensitivity_*", "_cal_*"):
+        for path in work_dir.glob(pattern):
+            _discard(path)
+
+
+def _die_with_parent() -> None:
+    """Kill this process and its workers once the agent is gone.
+
+    A closed input only stops the driver at its next breakpoint, which can be
+    hours away, and by then a new run may be using the same work directory.
+    Windows needs no watch: the agent's job object ends the whole tree.
+    """
+    parent = os.getppid()
+
+    def watch() -> None:
+        while os.getppid() == parent:
+            time.sleep(1)
+        if os.getpgrp() == os.getpid():  # the agent started us as a group of our own
+            os.killpg(0, signal.SIGKILL)
+        os._exit(1)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
     """The sequence the server's run_job used; returns the eval warnings."""
     work_dir: Path = args.work_dir
     work_dir.mkdir(parents=True, exist_ok=True)
+    _remove_leftovers(work_dir)
+    ranking = None
+    if args.ranking_file is not None:
+        ranking = json.loads(args.ranking_file.read_text(encoding="utf-8"))
+    recipes = EXECUTION_ORDER
+    if args.only is not None:
+        wanted = args.only.split(",")
+        recipes = [r for r in EXECUTION_ORDER if r in wanted]
 
     agent.ask("breakpoint", step="validating")
     # A working copy: ONNX Runtime writes temporary files next to the model it reads.
@@ -95,18 +137,21 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
         )
         inputs_path = save_inputs(work_dir / "inputs.npy", prepared.eval_samples)
         prepare_calibration_cache(model_path, prepared.cal_tensors, prepared.input_name, cache_path)
-        ranking = run_sensitivity_scan(
-            model_path,
-            prepared.cal_tensors,
-            prepared.eval_samples,
-            prepared.input_name,
-            baseline_acc,
-            work_dir,
-            calibration_cache=cache_path,
-        )
+        if ranking is None:
+            ranking = run_sensitivity_scan(
+                model_path,
+                prepared.cal_tensors,
+                prepared.eval_samples,
+                prepared.input_name,
+                baseline_acc,
+                work_dir,
+                calibration_cache=cache_path,
+            )
         unquantizable_op = check_unquantizable_op(model_path)
 
-        for recipe in EXECUTION_ORDER:
+        if not recipes:
+            agent.ask("breakpoint", step="building", inputs_path=str(inputs_path), ranking=ranking)
+        for recipe in recipes:
             agent.ask(
                 "breakpoint",
                 step="building",
@@ -187,7 +232,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--check-only", action="store_true", help="only check the files, then report done or error"
     )
+    parser.add_argument("--ranking-file", type=Path, help="reuse this layer ranking")
+    parser.add_argument("--only", help="comma-separated recipes to build; default all")
     args = parser.parse_args(argv)
+    if os.name == "posix":
+        _die_with_parent()
 
     messages = _take_over_stdout(args.log_file)
     agent = Agent(messages, sys.stdin)

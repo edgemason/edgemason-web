@@ -73,13 +73,17 @@ def test_a_killed_agent_takes_the_driver_and_its_workers_along(tmp_path: Path) -
             [sys.executable, "-m", "edgemason_pipeline.driver", "--model", {str(TOY_MODEL)!r},
              "--dataset", {str(TOY_DATASET)!r}, "--preprocess-mode", "imagenet_meanstd",
              "--work-dir", {str(tmp_path / "work")!r}, "--log-file", {str(tmp_path / "scan.log")!r}],
-            cwd={str(PIPELINE_DIR)!r}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            cwd={str(PIPELINE_DIR)!r}, stdout=subprocess.PIPE,
             process_group=0)
         driver.stdout.readline()
         print(driver.pid, flush=True)
         time.sleep(600)
     """))
-    proc = subprocess.Popen([sys.executable, str(agent)], stdout=subprocess.PIPE, text=True)
+    # The test holds the driver's input open, so only the watch on its parent can
+    # end it, as when it is in the middle of a long step.
+    proc = subprocess.Popen(
+        [sys.executable, str(agent)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    )
     group = int(proc.stdout.readline())
     # Stands for a worker: in the driver's group, and not watching anything.
     worker = subprocess.Popen(["sleep", "600"], process_group=group)
