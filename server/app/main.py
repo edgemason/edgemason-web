@@ -13,7 +13,7 @@ from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler, rate_limited
 from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
-from app.routes import devices, jobs, pairing, reports, uploads, work
+from app.routes import agent, devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
 from app.storage import ensure_artifact_dirs, sweep_stale_tmp
 from app.worker import run_worker_loop
@@ -206,6 +206,7 @@ def create_app(settings: Settings | None = None, start_worker: bool = False) -> 
     app.include_router(uploads.router)
     app.include_router(jobs.router)
     app.include_router(work.router)
+    app.include_router(agent.router)
     return app
 
 

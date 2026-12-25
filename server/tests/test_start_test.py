@@ -144,7 +144,7 @@ async def test_computer_reads_what_it_needs_to_prepare_the_job(
         "account_email": "alice@example.com",
         "device_name": fixture_report["device"]["hostname"],
         "preprocess_mode": "caffe",
-        "ram_available_mb": fixture_report["memory"]["available_mb"],
+        "ram_available_mb": fixture_report["device"]["ram_available_mb"],
         "max_model_bytes": 500 * 1024 * 1024,
         "max_inputs_bytes": 500 * 1024 * 1024,
         "inputs_uploaded": False,

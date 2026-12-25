@@ -61,6 +61,7 @@ class Settings:
     quota_jobs_per_day: int = 15
     max_model_upload_bytes: int = 500 * 1024 * 1024
     max_dataset_upload_bytes: int = 2048 * 1024 * 1024
+    max_inputs_upload_bytes: int = 500 * 1024 * 1024
     multipart_overhead_bytes: int = 1 * 1024 * 1024
     healthz_db_timeout_s: float = 2.0
     pair_code_ttl_s: int = 600
@@ -335,6 +336,11 @@ def get_settings() -> Settings:
         * 1024,
         max_dataset_upload_bytes=_parse_pos_int(
             "EDGEMASON_MAX_DATASET_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_DATASET_UPLOAD_MB"), 2048
+        )
+        * 1024
+        * 1024,
+        max_inputs_upload_bytes=_parse_pos_int(
+            "EDGEMASON_MAX_INPUTS_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_INPUTS_UPLOAD_MB"), 500
         )
         * 1024
         * 1024,

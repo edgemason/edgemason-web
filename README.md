@@ -209,6 +209,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `EDGEMASON_QUOTA_ACTIVE_JOBS` | `2` | Max concurrent pending/running jobs per user |
 | `EDGEMASON_QUOTA_JOBS_PER_DAY` | `15` | Max jobs created per user per 24 h |
 | `EDGEMASON_MAX_MODEL_UPLOAD_MB` | `500` | Max `.onnx` model upload size in MiB |
+| `EDGEMASON_MAX_INPUTS_UPLOAD_MB` | `500` | Max size in MiB of the prepared test images a computer uploads |
 | `EDGEMASON_MAX_DATASET_UPLOAD_MB` | `2048` | Max `.zip` dataset upload size in MiB |
 | `EDGEMASON_MULTIPART_OVERHEAD_MB` | `1` | Multipart form overhead allowance in MiB |
 | `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS` | `24` | Unused upload retention and stale tmp sweep age (hours) |
