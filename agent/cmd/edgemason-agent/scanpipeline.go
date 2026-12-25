@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
+)
+
+// pipelineDriver builds the command that runs the pipeline driver with args.
+type pipelineDriver func(args ...string) (*exec.Cmd, error)
+
+func installedDriver(goos string) pipelineDriver {
+	return func(args ...string) (*exec.Cmd, error) {
+		p, err := pysetup.PipelineFor(goos)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := os.Stat(p.Python); err != nil {
+			return nil, errors.New("Python is not set up on this computer; run the install command again")
+		}
+		cmd := exec.Command(p.Python, append([]string{"-m", "edgemason_pipeline.driver"}, args...)...)
+		cmd.Dir = p.Dir
+		return cmd, nil
+	}
+}
+
+// driverMessage is one line from the driver; see driver.py.
+type driverMessage struct {
+	Type         string   `json:"type"`
+	Step         string   `json:"step"`
+	Recipe       string   `json:"recipe"`
+	InputsPath   string   `json:"inputs_path"`
+	Status       string   `json:"status"`
+	Path         string   `json:"path"`
+	Accuracy     float64  `json:"accuracy"`
+	AccuracyTop5 *float64 `json:"accuracy_top5"`
+	AccuracyDrop float64  `json:"accuracy_drop"`
+	Reason       string   `json:"reason"`
+}
+
+// runDriver runs the driver until it ends, calling handle for every message and
+// answering "continue" to those that wait. Cancelling ctx kills it. The result
+// is nil only after "done"; a problem the driver reported is a driverError.
+func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle func(driverMessage)) error {
+	cmd, err := driver(args...)
+	if err != nil {
+		return err
+	}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	// Only failures to start reach stderr; the driver sends the rest to its log.
+	stderr := &tail{}
+	cmd.Stderr = stderr
+	cmd.WaitDelay = 10 * time.Second
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start the pipeline: %w", err)
+	}
+	stopKill := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
+	defer stopKill()
+
+	var done bool
+	var reported error
+	lines := bufio.NewScanner(stdout)
+	lines.Buffer(nil, 16<<20) // a layer ranking can be long
+	for lines.Scan() {
+		var m driverMessage
+		if json.Unmarshal(lines.Bytes(), &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "done":
+			done = true
+		case "error":
+			reported = &driverError{m.Reason}
+		default:
+			handle(m)
+			if ctx.Err() == nil && (m.Type == "breakpoint" || m.Type == "candidate") {
+				// A driver that is gone shows up as the end of its output.
+				_, _ = io.WriteString(stdin, `{"action": "continue"}`+"\n")
+			}
+		}
+	}
+	_ = stdin.Close()
+	_, _ = io.Copy(io.Discard, stdout)
+	waitErr := cmd.Wait()
+	switch {
+	case ctx.Err() != nil:
+		return context.Cause(ctx)
+	case reported != nil:
+		return reported
+	case done:
+		return nil
+	}
+	return fmt.Errorf("the pipeline stopped unexpectedly (%v) %s", waitErr, strings.TrimSpace(stderr.String()))
+}
+
+type driverError struct{ reason string }
+
+func (e *driverError) Error() string { return e.reason }
+
+// tail keeps the last few kilobytes written to it.
+type tail struct{ data []byte }
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.data = append(t.data, p...)
+	if extra := len(t.data) - 2048; extra > 0 {
+		t.data = t.data[extra:]
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string { return string(t.data) }

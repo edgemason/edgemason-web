@@ -138,11 +138,11 @@ func (s *fakeServer) progress(step string) int {
 }
 
 type fakeDialogs struct {
-	confirmed []bool     // answers, in order; none left means No
-	files     []string   // chosen in order; none left means the window is closed
-	asked     []string   // confirm texts
-	titles    []string   // file window titles
-	shown     []string   // messages
+	confirmed []bool   // answers, in order; none left means No
+	files     []string // chosen in order; none left means the window is closed
+	asked     []string // confirm texts
+	titles    []string // file window titles
+	shown     []string // messages
 }
 
 func (d *fakeDialogs) confirm(title, text string) bool {
