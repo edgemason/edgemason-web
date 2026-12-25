@@ -36,3 +36,11 @@ def hash_device_token(token: str) -> bytes:
 def compute_fingerprint(account_salt: bytes, serial: str | None, model: str | None) -> bytes:
     payload = f"{serial or ''}||{model or ''}".encode("utf-8")
     return hmac.new(account_salt, payload, hashlib.sha256).digest()
+
+
+def generate_scan_token() -> str:
+    return "st_" + secrets.token_urlsafe(32)
+
+
+def hash_scan_token(token: str) -> bytes:
+    return hashlib.sha256(token.encode("utf-8")).digest()

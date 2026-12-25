@@ -16,21 +16,22 @@ from app.auth import CurrentUser
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
-from app.models import Artifact, Device, Job, JobCandidate, User
+from app.models import Device, Job, JobCandidate, User
 from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.optimizer.job_events import log_job_finished
-from app.storage import move_to_job_dir
+from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
+from app.security import generate_scan_token, hash_scan_token
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
 
 AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
+ACTIVE_JOB_STATUSES = ("pending", "running")
+SCAN_TOKEN_LIFETIME = timedelta(hours=24)
 
 
 class CreateJobRequest(BaseModel):
     device_id: int
-    model_upload_id: str
-    dataset_upload_id: str
     limit_latency_ms: int
     limit_memory_mb: int
     limit_accuracy_drop: float
@@ -94,7 +95,7 @@ async def create_job(
             await db.execute(
                 select(func.count())
                 .select_from(Job)
-                .where(Job.owner_id == user.id, Job.status.in_(["pending", "running"]))
+                .where(Job.owner_id == user.id, Job.status.in_(ACTIVE_JOB_STATUSES))
             )
         ).scalar_one()
         if active_count >= cfg.quota_active_jobs:
@@ -137,54 +138,21 @@ async def create_job(
     if device is None:
         raise ProblemError(404, "device_not_found", "Device not found")
 
-    model_art = (
-        await db.execute(
-            select(Artifact).where(
-                Artifact.upload_id == body.model_upload_id,
-                Artifact.owner_id == user.id,
-                Artifact.kind == "model",
-            )
-        )
-    ).scalar_one_or_none()
-    if model_art is None:
-        raise ProblemError(404, "upload_not_found", "Model upload not found")
-
-    dataset_art = (
-        await db.execute(
-            select(Artifact).where(
-                Artifact.upload_id == body.dataset_upload_id,
-                Artifact.owner_id == user.id,
-                Artifact.kind == "dataset",
-            )
-        )
-    ).scalar_one_or_none()
-    if dataset_art is None:
-        raise ProblemError(404, "upload_not_found", "Dataset upload not found")
-
     job = Job(
         owner_id=user.id,
         device_id=device.id,
-        model_path=model_art.path,
-        dataset_path=dataset_art.path,
         limit_latency_ms=body.limit_latency_ms,
         limit_memory_mb=body.limit_memory_mb,
         limit_accuracy_drop=body.limit_accuracy_drop,
         preprocess_mode=body.preprocess_mode,
         status="pending",
+        progress_total=PROGRESS_STAGES_BEFORE_CANDIDATES + len(MENU),
         idempotency_key=idem_key,
         idempotency_fingerprint=fingerprint,
     )
     db.add(job)
     await db.flush()
-
-    artifact_dir = request.app.state.settings.artifact_dir
-    moved_model = move_to_job_dir(artifact_dir, job.id, Path(model_art.path), "input.onnx")
-    moved_dataset = move_to_job_dir(artifact_dir, job.id, Path(dataset_art.path), "dataset.zip")
-    job.model_path = str(moved_model)
-    job.dataset_path = str(moved_dataset)
-
-    await db.delete(model_art)
-    await db.delete(dataset_art)
+    db.add_all(JobCandidate(job_id=job.id, recipe=recipe, status="pending") for recipe in MENU)
     await db.commit()
     log_event(
         logger,
@@ -197,11 +165,45 @@ async def create_job(
         preprocess_mode=job.preprocess_mode,
     )
 
-    wakeup = getattr(request.app.state, "worker_wakeup", None)
-    if wakeup is not None:
-        wakeup.set()
-
     return {"job_id": job.id, "status": job.status}
+
+
+def is_scan_complete(candidates: list[JobCandidate]) -> bool:
+    """True once the computer has nothing left to send: every candidate has a file or a result."""
+    return all(
+        c.artifact_path is not None or c.status in ("completed", "failed", "skipped") for c in candidates
+    )
+
+
+@router.post("/{job_id}/scan-token")
+async def create_scan_token(
+    job_id: int,
+    user: CurrentUser,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Issue the token the user's computer works with. It replaces the previous one at once."""
+    job = (
+        await db.execute(
+            select(Job).where(Job.id == job_id, Job.owner_id == user.id).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if job is None:
+        raise ProblemError(404, "job_not_found", "Job not found")
+    if job.status not in ACTIVE_JOB_STATUSES:
+        raise ProblemError(409, "job_not_active", "This test has already finished")
+    candidates = (
+        await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
+    ).scalars().all()
+    if is_scan_complete(list(candidates)):
+        raise ProblemError(409, "scan_already_complete", "Your computer has already sent everything")
+
+    token = generate_scan_token()
+    expires_at = datetime.now(UTC) + SCAN_TOKEN_LIFETIME
+    job.scan_token_hash = hash_scan_token(token)
+    job.scan_token_expires_at = expires_at
+    await db.commit()
+    log_event(logger, logging.INFO, "scan_token_issued", "Scan token issued", job_id=job.id, user_id=user.id)
+    return {"token": token, "expires_at": expires_at.isoformat()}
 
 
 @router.get("")
@@ -286,6 +288,29 @@ def compute_device_alert(
             return {"kind": "device_offline", "silent_for_s": offline_s}
 
     return None
+
+
+def compute_scan_state(
+    now: datetime,
+    job: Job,
+    cands: list[JobCandidate],
+    *,
+    silent_after_s: int = 5 * 60,
+) -> dict[str, str | int] | None:
+    """Where the computer's part of the job is. The first matching rule wins."""
+    if job.status not in ACTIVE_JOB_STATUSES:
+        return None
+    if is_scan_complete(cands):
+        return {"state": "complete"}
+    if job.scan_token_expires_at is not None and job.scan_token_expires_at <= now:
+        return {"state": "link_expired"}
+    if job.status == "pending":
+        return {"state": "not_started"}
+    if job.scan_last_seen_at is not None:
+        silent_s = int((now - job.scan_last_seen_at).total_seconds())
+        if silent_s > silent_after_s:
+            return {"state": "silent", "silent_for_s": silent_s}
+    return {"state": "in_progress"}
 
 
 @router.get("/{job_id}")
@@ -379,9 +404,12 @@ async def get_job_detail(
         "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
         "device_alert": device_alert,
+        "scan": compute_scan_state(
+            datetime.now(UTC), job, list(cands), silent_after_s=cfg.scan_silent_after_min * 60
+        ),
         "note": (
             AWAITING_DEVICE_NOTE
-            if job.status in ("pending", "running")
+            if job.status in ACTIVE_JOB_STATUSES
             and any(c.status in ("pending", "running") for c in cands)
             else None
         ),
@@ -436,7 +464,7 @@ async def cancel_job(
     if job is None:
         raise ProblemError(404, "job_not_found", "Job not found")
 
-    if job.status in ("pending", "running"):
+    if job.status in ACTIVE_JOB_STATUSES:
         job.status = "cancelled"
         job.progress_label = "cancelled by user"
         if job.finished_at is None:

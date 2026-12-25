@@ -61,6 +61,7 @@ class Settings:
     quota_jobs_per_day: int = 15
     max_model_upload_bytes: int = 500 * 1024 * 1024
     max_dataset_upload_bytes: int = 2048 * 1024 * 1024
+    max_inputs_upload_bytes: int = 500 * 1024 * 1024
     multipart_overhead_bytes: int = 1 * 1024 * 1024
     healthz_db_timeout_s: float = 2.0
     pair_code_ttl_s: int = 600
@@ -69,6 +70,7 @@ class Settings:
     unused_upload_ttl_hours: int = 24
     benchmark_silent_after_min: int = 20
     device_offline_after_min: int = 3
+    scan_silent_after_min: int = 5
     log_format: str = "json"
     log_level: str = "INFO"
 
@@ -338,6 +340,11 @@ def get_settings() -> Settings:
         )
         * 1024
         * 1024,
+        max_inputs_upload_bytes=_parse_pos_int(
+            "EDGEMASON_MAX_INPUTS_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_INPUTS_UPLOAD_MB"), 500
+        )
+        * 1024
+        * 1024,
         multipart_overhead_bytes=_parse_pos_int(
             "EDGEMASON_MULTIPART_OVERHEAD_MB", os.environ.get("EDGEMASON_MULTIPART_OVERHEAD_MB"), 1
         )
@@ -362,6 +369,9 @@ def get_settings() -> Settings:
         ),
         device_offline_after_min=_parse_pos_int(
             "EDGEMASON_DEVICE_OFFLINE_AFTER_MIN", os.environ.get("EDGEMASON_DEVICE_OFFLINE_AFTER_MIN"), 3
+        ),
+        scan_silent_after_min=_parse_pos_int(
+            "EDGEMASON_SCAN_SILENT_AFTER_MIN", os.environ.get("EDGEMASON_SCAN_SILENT_AFTER_MIN"), 5
         ),
         log_format=_parse_choice(
             "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"

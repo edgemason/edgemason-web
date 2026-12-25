@@ -209,6 +209,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `EDGEMASON_QUOTA_ACTIVE_JOBS` | `2` | Max concurrent pending/running jobs per user |
 | `EDGEMASON_QUOTA_JOBS_PER_DAY` | `15` | Max jobs created per user per 24 h |
 | `EDGEMASON_MAX_MODEL_UPLOAD_MB` | `500` | Max `.onnx` model upload size in MiB |
+| `EDGEMASON_MAX_INPUTS_UPLOAD_MB` | `500` | Max size in MiB of the prepared test images a computer uploads |
 | `EDGEMASON_MAX_DATASET_UPLOAD_MB` | `2048` | Max `.zip` dataset upload size in MiB |
 | `EDGEMASON_MULTIPART_OVERHEAD_MB` | `1` | Multipart form overhead allowance in MiB |
 | `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS` | `24` | Unused upload retention and stale tmp sweep age (hours) |
@@ -217,6 +218,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `EDGEMASON_MAX_REPORT_KB` | `64` | Max device capability report size in KiB |
 | `EDGEMASON_BENCHMARK_SILENT_AFTER_MIN` | `20` | Minutes mid-benchmark before showing silent-device alert |
 | `EDGEMASON_DEVICE_OFFLINE_AFTER_MIN` | `3` | Minutes since last poll before showing offline alert |
+| `EDGEMASON_SCAN_SILENT_AFTER_MIN` | `5` | Minutes without a check-in from your computer before the job page says so |
 | `EDGEMASON_LOG_FORMAT` | `json` | Log format (`json` or `text`) |
 | `EDGEMASON_LOG_LEVEL` | `INFO` | Minimum log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `EDGEMASON_HEALTHZ_DB_TIMEOUT_S` | `2.0` | `/healthz` database `SELECT 1` timeout in seconds |

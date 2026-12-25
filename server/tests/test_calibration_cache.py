@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import sys
 from pathlib import Path
 
-from httpx import AsyncClient
 import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 import pytest
@@ -14,7 +12,6 @@ import pytest
 from app.optimizer.dataset import ListCalibrationDataReader, load_and_validate_dataset
 from app.optimizer.evaluate import measure_accuracy
 from app.optimizer.quantize import build_candidate
-from app.optimizer.runner import run_job
 from app.optimizer.sensitivity import (
     ScanContext,
     get_quantizable_nodes,
@@ -22,7 +19,6 @@ from app.optimizer.sensitivity import (
     run_sensitivity_scan,
     score_layer,
 )
-from tests.conftest import pair_device
 from tests.scan_helpers import raise_on_conv2
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
@@ -368,46 +364,3 @@ def test_t20_affinity_aware_core_count(
         for rec in caplog.records
         if rec.levelno == logging.INFO
     )
-
-
-@pytest.mark.asyncio
-async def test_t21_whole_job_calibrates_once_and_cleans_up(
-    client: AsyncClient,
-    app_instance,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("EDGEMASON_SCAN_WORKERS", "1")
-    calls = _spy_calibrator(monkeypatch)
-
-    device_id, _ = await pair_device(client, "alice")
-    m_resp = await client.post(
-        "/api/v1/uploads/model",
-        files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-    )
-    d_resp = await client.post(
-        "/api/v1/uploads/dataset",
-        files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-    )
-    job_id = (
-        await client.post(
-            "/api/v1/jobs",
-            json={
-                "device_id": device_id,
-                "model_upload_id": m_resp.json()["upload_id"],
-                "dataset_upload_id": d_resp.json()["upload_id"],
-                "limit_latency_ms": 20,
-                "limit_memory_mb": 500,
-                "limit_accuracy_drop": 0.05,
-            },
-        )
-    ).json()["job_id"]
-
-    await asyncio.create_task(
-        run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
-    )
-
-    detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
-    assert detail["status"] == "succeeded"
-    assert calls[0] == 1
-    work_dir = app_instance.state.settings.artifact_dir / str(job_id)
-    assert not (work_dir / "calibration_ranges.json").exists()

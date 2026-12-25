@@ -5,7 +5,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Job, JobCandidate
 
+# Every candidate a job has, as listed to the user. Must match the pipeline's list.
+MENU = ["fp32", "int8_full", "int8_k1", "int8_k2", "int8_k4"]
+# The order they are built in, and the order of preference for the winner.
 PREFERENCE_ORDER = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
+
+# Progress steps before the first candidate: dataset check, baseline, layer scan.
+PROGRESS_STAGES_BEFORE_CANDIDATES = 3
 
 
 def _meets_all(job: Job, c: JobCandidate) -> bool:

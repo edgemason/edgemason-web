@@ -8,7 +8,6 @@ from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 from app.optimizer.dataset import ListCalibrationDataReader
 from app.optimizer.sensitivity import QUANTIZABLE_OPS
 
-MENU = ["fp32", "int8_full", "int8_k1", "int8_k2", "int8_k4"]
 EXECUTION_ORDER = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
 
 UNQUANTIZABLE_OPS = {"Loop", "Scan", "If", "NonMaxSuppression"}
