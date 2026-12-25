@@ -4,12 +4,14 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Blankslate } from "@/components/blankslate";
-import { ApiError, apiPostFile, createJob, listDevices } from "@/lib/api";
+import { InstallCommands } from "@/components/install-commands";
+import { openAgent } from "@/lib/agent";
+import { ApiError, createJob, listDevices } from "@/lib/api";
 import type { DeviceSummary, PreprocessMode } from "@/lib/types";
 import { useAuthReady } from "@/lib/use-auth-ready";
 
 type FieldErrors = Partial<
-  Record<"device" | "model" | "dataset" | "preprocess_mode" | "limits" | "form", string>
+  Record<"device" | "preprocess_mode" | "limits" | "form", string>
 >;
 
 const PREPROCESS: { value: PreprocessMode; name: string; usedBy: string }[] = [
@@ -59,59 +61,6 @@ function More({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function FileDrop({
-  id,
-  accept,
-  title,
-  help,
-  fileName,
-  onFile,
-}: {
-  id: string;
-  accept: string;
-  title: string;
-  help: string;
-  fileName: string;
-  onFile: (name: string) => void;
-}) {
-  return (
-    <label
-      htmlFor={id}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        const input = document.getElementById(id) as HTMLInputElement;
-        const file = e.dataTransfer.files[0];
-        if (!file || !file.name.toLowerCase().endsWith(accept)) return;
-        input.files = e.dataTransfer.files;
-        onFile(file.name);
-      }}
-      className={`relative flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-4 text-center has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
-        fileName ? "border-[#146c2e] bg-[#eefaf1]" : "border-[#a8c7fa] bg-paper hover:bg-tint"
-      }`}
-    >
-      <span className="text-[16px] font-medium text-ink">{title}</span>
-      <span className="mt-1 text-[13px] leading-[1.4] text-measure">{help}</span>
-      <span className={`mt-3 max-w-full truncate text-[14px] font-medium ${fileName ? "text-ink" : "text-accent"}`}>
-        {fileName || "Choose or drop a file"}
-      </span>
-      <input
-        id={id}
-        name={id}
-        type="file"
-        accept={accept}
-        required
-        className="sr-only"
-        onChange={(e) => onFile(e.target.files?.[0]?.name ?? "")}
-      />
-    </label>
-  );
-}
-
-function fileKey(file: File): string {
-  return `${file.name}:${file.size}:${file.lastModified}`;
-}
-
 export function NewJobForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -126,16 +75,12 @@ export function NewJobForm() {
   const [submitting, setSubmitting] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [modelName, setModelName] = useState("");
-  const [datasetName, setDatasetName] = useState("");
   const idempotencyKeyRef = useRef<string | null>(null);
-  const modelUploadRef = useRef<{ fileKey: string; uploadId: string } | null>(null);
-  const datasetUploadRef = useRef<{ fileKey: string; uploadId: string } | null>(null);
   const authReady = useAuthReady();
 
   useEffect(() => {
     idempotencyKeyRef.current = null;
-  }, [deviceId, preprocessMode, limitLatencyMs, limitMemoryMb, limitAccuracyDropPct, modelName, datasetName]);
+  }, [deviceId, preprocessMode, limitLatencyMs, limitMemoryMb, limitAccuracyDropPct]);
 
   useEffect(() => {
     if (!authReady) return;
@@ -170,22 +115,8 @@ export function NewJobForm() {
     setErrors({});
     setStatusText(null);
 
-    const form = e.currentTarget;
-    const modelInput = form.elements.namedItem("model") as HTMLInputElement | null;
-    const datasetInput = form.elements.namedItem("dataset") as HTMLInputElement | null;
-    const modelFile = modelInput?.files?.[0];
-    const datasetFile = datasetInput?.files?.[0];
-
     if (!deviceId) {
       setErrors({ device: "Select a paired device." });
-      return;
-    }
-    if (!modelFile) {
-      setErrors({ model: "Choose an .onnx model file." });
-      return;
-    }
-    if (!datasetFile) {
-      setErrors({ dataset: "Choose a .zip dataset archive." });
       return;
     }
 
@@ -198,84 +129,36 @@ export function NewJobForm() {
     }
 
     setSubmitting(true);
+    setStatusText("Creating measurement job…");
     try {
-      const mKey = fileKey(modelFile);
-      let modelUploadId: string;
-      if (modelUploadRef.current?.fileKey === mKey) {
-        modelUploadId = modelUploadRef.current.uploadId;
-      } else {
-        setStatusText("Uploading ONNX model…");
-        try {
-          const res = await apiPostFile("/api/v1/uploads/model", modelFile);
-          modelUploadId = res.upload_id;
-          modelUploadRef.current = { fileKey: mKey, uploadId: modelUploadId };
-        } catch (err) {
-          setErrors({
-            model: err instanceof Error ? err.message : "Model upload failed",
-          });
-          setSubmitting(false);
-          setStatusText(null);
-          return;
-        }
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current = crypto.randomUUID();
       }
-
-      const dKey = fileKey(datasetFile);
-      let datasetUploadId: string;
-      if (datasetUploadRef.current?.fileKey === dKey) {
-        datasetUploadId = datasetUploadRef.current.uploadId;
-      } else {
-        setStatusText("Uploading dataset ZIP…");
-        try {
-          const res = await apiPostFile("/api/v1/uploads/dataset", datasetFile);
-          datasetUploadId = res.upload_id;
-          datasetUploadRef.current = { fileKey: dKey, uploadId: datasetUploadId };
-        } catch (err) {
-          setErrors({
-            dataset: err instanceof Error ? err.message : "Dataset upload failed",
-          });
-          setSubmitting(false);
-          setStatusText(null);
-          return;
-        }
-      }
-
-      setStatusText("Creating measurement job…");
+      const created = await createJob(
+        {
+          device_id: Number(deviceId),
+          limit_latency_ms: latencyNum,
+          limit_memory_mb: memoryNum,
+          limit_accuracy_drop: accDropFrac,
+          preprocess_mode: preprocessMode,
+        },
+        idempotencyKeyRef.current,
+      );
+      setStatusText("Opening EdgeMason…");
       try {
-        if (!idempotencyKeyRef.current) {
-          idempotencyKeyRef.current = crypto.randomUUID();
-        }
-        const created = await createJob(
-          {
-            device_id: Number(deviceId),
-            model_upload_id: modelUploadId,
-            dataset_upload_id: datasetUploadId,
-            limit_latency_ms: latencyNum,
-            limit_memory_mb: memoryNum,
-            limit_accuracy_drop: accDropFrac,
-            preprocess_mode: preprocessMode,
-          },
-          idempotencyKeyRef.current,
-        );
-        router.push(`/jobs/${created.job_id}`);
-      } catch (err) {
-        if (err instanceof ApiError && err.code === "upload_not_found") {
-          modelUploadRef.current = null;
-          datasetUploadRef.current = null;
-        }
-        if (err instanceof ApiError && err.code === "invalid_preprocess_mode") {
-          setErrors({ preprocess_mode: err.message });
-        } else {
-          setErrors({
-            form: err instanceof Error ? err.message : "Failed to create job",
-          });
-        }
-        setSubmitting(false);
-        setStatusText(null);
+        await openAgent(created.job_id);
+      } catch {
+        // The test exists either way, and its page has a button that tries again.
       }
+      router.push(`/jobs/${created.job_id}`);
     } catch (err) {
-      setErrors({
-        form: err instanceof Error ? err.message : "Unexpected error",
-      });
+      if (err instanceof ApiError && err.code === "invalid_preprocess_mode") {
+        setErrors({ preprocess_mode: err.message });
+      } else {
+        setErrors({
+          form: err instanceof Error ? err.message : "Failed to create job",
+        });
+      }
       setSubmitting(false);
       setStatusText(null);
     }
@@ -328,33 +211,30 @@ export function NewJobForm() {
         {errors.device && <p className="mt-2 text-[13px] text-mark">{errors.device}</p>}
       </Step>
 
-      <Step n={2} title="Add your files" done={Boolean(modelName && datasetName)}>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <FileDrop
-            id="model"
-            accept=".onnx"
-            title="Your model"
-            help="An .onnx image classification model"
-            fileName={modelName}
-            onFile={(name) => {
-              setModelName(name);
-              modelUploadRef.current = null;
-            }}
-          />
-          <FileDrop
-            id="dataset"
-            accept=".zip"
-            title="Example images"
-            help="A .zip with calibration/ and eval/ folders"
-            fileName={datasetName}
-            onFile={(name) => {
-              setDatasetName(name);
-              datasetUploadRef.current = null;
-            }}
-          />
+      <Step n={2} title="Your files" done={false}>
+        <p className="text-[14px] leading-[1.5] text-measure">
+          You&apos;ll choose these on your computer after pressing{" "}
+          <span className="font-medium text-ink">Start testing</span>.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <div className="tile">
+            <span className="block text-[15px] font-medium text-ink">Your model</span>
+            <span className="block text-[13px] leading-[1.4] text-measure">
+              An .onnx image classification model
+            </span>
+          </div>
+          <div className="tile">
+            <span className="block text-[15px] font-medium text-ink">Example images</span>
+            <span className="block text-[13px] leading-[1.4] text-measure">
+              A .zip with calibration/ and eval/ folders
+            </span>
+          </div>
         </div>
-        {errors.model && <p className="mt-2 text-[13px] text-mark">{errors.model}</p>}
-        {errors.dataset && <p className="mt-2 text-[13px] text-mark">{errors.dataset}</p>}
+        <p className="mt-3 text-[14px] leading-[1.5] text-measure">
+          Your dataset stays on your computer. We upload your model, its smaller versions and up to 100
+          prepared test images so your Pi can run them. The images are deleted when the test ends. The
+          models stay available for you to download.
+        </p>
         <More label="How should the ZIP be arranged?">
           <pre className="overflow-x-auto font-mono text-[13px] leading-[1.6] text-ink">{`images.zip
 ├── calibration/     used to shrink the model (at least 100 images)
@@ -373,6 +253,9 @@ export function NewJobForm() {
             To notice an accuracy drop of about 1 point, use a few thousand eval images. With 3,000,
             scores already vary by about ±0.9 points by chance.
           </p>
+        </More>
+        <More label="First time on this computer?">
+          <InstallCommands />
         </More>
       </Step>
 
@@ -524,7 +407,7 @@ export function NewJobForm() {
           {submitting ? "Working…" : "Start testing"}
         </button>
         <p className="text-[13px] text-measure" role="status">
-          {statusText ?? "Keep your Pi switched on and connected while it runs."}
+          {statusText ?? "Keep your computer awake and your Pi switched on and connected while it runs."}
         </p>
       </div>
     </form>

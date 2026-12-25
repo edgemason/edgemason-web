@@ -231,6 +231,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `CLERK_SECRET_KEY` | *(empty)* | Clerk secret key for Next.js middleware |
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` | `/sign-in` | Custom Clerk sign-in route |
 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | `/sign-up` | Custom Clerk sign-up route |
+| `NEXT_PUBLIC_API_ORIGIN` | `http://localhost:8000` | Public API address shown in the install commands; users' computers must be able to reach it |
 | `BACKEND_ORIGIN` | `http://localhost:8000` | FastAPI server origin for Next.js API rewrites |
 | `PROXY_MAX_BODY_SIZE` | `2gb` | Max proxied upload body size (must be `>= EDGEMASON_MAX_DATASET_UPLOAD_MB`) |
 

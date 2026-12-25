@@ -16,6 +16,10 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
     job.status === "failed" ||
     job.status === "cancelled";
 
+  // Until the computer is working again, none of its steps is running.
+  const computerIdle =
+    job.scan?.state === "not_started" || job.scan?.state === "silent" || job.scan?.state === "link_expired";
+
   return (
     <section>
       <ol className="mt-3 divide-y divide-rule">
@@ -56,7 +60,7 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
                 markerTone = "text-mark font-medium";
                 labelTone = "text-ink";
               }
-            } else if (!isTerminal && job.progress_current + 1 === stepNum) {
+            } else if (!isTerminal && !computerIdle && job.progress_current + 1 === stepNum) {
               marker = "← measuring now";
               markerTone = "text-ink font-medium";
               labelTone = "text-ink font-medium";
