@@ -69,7 +69,8 @@ type scanRun struct {
 	api     *scanAPI
 	job     scanJob
 	stdout  io.Writer
-	name    string // of this test's folder and lock
+	name    string     // of this test's folder and lock
+	state   *scanState // nil until this test has been started here
 }
 
 // tell shows a message. With both files on the command line nobody is expected
@@ -164,11 +165,89 @@ func (r *scanRun) run(ctx context.Context, rawLink string) error {
 	if err := r.approveAccount(); err != nil {
 		return err
 	}
-	files, err := r.chooseFiles(ctx)
+	missing := r.missing()
+	if len(missing) == 0 {
+		removeJobDir(r.jobDir())
+		r.tell("This computer's part of the test is done. Your Pi does the rest; see the job page.")
+		return nil
+	}
+	files, err := r.savedFiles()
 	if err != nil {
 		return err
 	}
-	return r.prepare(ctx, files)
+	if r.state == nil {
+		if files, err = r.chooseFiles(ctx); err != nil {
+			return err
+		}
+	}
+	return r.prepare(ctx, files, missing)
+}
+
+// missing is what the server still needs. Its answer wins over state.json.
+func (r *scanRun) missing() map[string]bool {
+	missing := map[string]bool{}
+	for _, c := range r.job.Candidates {
+		if !c.Uploaded && c.Status == "pending" {
+			missing[c.Recipe] = true
+		}
+	}
+	if !r.job.InputsUploaded {
+		missing["inputs"] = true
+	}
+	return missing
+}
+
+// uploadedSomething reports whether the server holds any result of this test.
+func (r *scanRun) uploadedSomething() bool {
+	for _, c := range r.job.Candidates {
+		if c.Uploaded || c.Status != "pending" {
+			return true
+		}
+	}
+	return r.job.InputsUploaded
+}
+
+// savedFiles resumes a test started here before, if its files are unchanged.
+// Models made from different files must never meet in one test.
+func (r *scanRun) savedFiles() (chosenFiles, error) {
+	state, err := loadState(r.jobDir())
+	if err != nil || state == nil {
+		return chosenFiles{}, err
+	}
+	files := chosenFiles{model: state.Model.Path, dataset: state.Dataset.Path}
+	if r.given.model != "" {
+		files.model = r.given.model
+	}
+	if r.given.dataset != "" {
+		files.dataset = r.given.dataset
+	}
+	if state.Model.is(files.model) && state.Dataset.is(files.dataset) {
+		r.state = state
+		return files, nil
+	}
+	if r.uploadedSomething() {
+		return chosenFiles{}, fmt.Errorf("the model or dataset of this test has changed or is gone, and parts of it"+
+			" are already uploaded. Put the original files back (%s and %s) and press Start again,"+
+			" or cancel the test and create a new one", state.Model.Path, state.Dataset.Path)
+	}
+	r.tell("The files of this test have changed or are gone, so it starts over.")
+	return chosenFiles{}, r.emptyJobDir()
+}
+
+// emptyJobDir removes what was built, but keeps a token handed over meanwhile.
+func (r *scanRun) emptyJobDir() error {
+	entries, err := os.ReadDir(r.jobDir())
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() != "token" {
+			if err := os.RemoveAll(filepath.Join(r.jobDir(), entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // approveAccount stops a stranger's link to their own test from receiving this
@@ -271,6 +350,23 @@ func (r *scanRun) tooLarge(model string) error {
 			filepath.Base(model), r.job.MaxModelBytes>>20)}
 	}
 	return nil
+}
+
+// resumeArgs make the driver reuse the saved ranking and build only the recipes
+// in build.
+func (r *scanRun) resumeArgs(dir string, build []string) ([]string, error) {
+	var args []string
+	if len(build) < len(r.job.Candidates) {
+		args = append(args, "--only", strings.Join(build, ","))
+	}
+	if r.state.Ranking != nil {
+		path := filepath.Join(dir, "ranking.json")
+		if err := writeAtomically(path, r.state.Ranking); err != nil {
+			return nil, err
+		}
+		args = append(args, "--ranking-file", path)
+	}
+	return args, nil
 }
 
 func (r *scanRun) driverArgs(files chosenFiles, workDir string) []string {
@@ -415,10 +511,23 @@ func startDelivery() *delivery {
 
 // prepare runs the pipeline, uploads what it builds and checks in until the
 // server has everything.
-func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
+func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[string]bool) error {
 	dir, err := r.openJobFolder()
 	if err != nil {
 		return err
+	}
+	if r.state == nil {
+		state := &scanState{path: filepath.Join(dir, "state.json")}
+		if state.Model, err = identify(files.model); err != nil {
+			return err
+		}
+		if state.Dataset, err = identify(files.dataset); err != nil {
+			return err
+		}
+		if err := state.update(func() {}); err != nil {
+			return err
+		}
+		r.state = state
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -477,24 +586,42 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 	step = "validating"
 	mu.Unlock()
 
-	// What the server still needs; a delivery removes its entry.
-	missing := map[string]bool{}
+	// What was built before needs no pipeline, only sending.
+	var saved []driverMessage
+	var build []string
 	for _, c := range r.job.Candidates {
-		if !c.Uploaded && c.Status == "pending" {
-			missing[c.Recipe] = true
+		if !missing[c.Recipe] {
+			continue
+		}
+		if m, ok := r.state.result(c.Recipe); ok {
+			saved = append(saved, m)
+		} else {
+			build = append(build, c.Recipe)
 		}
 	}
-	if !r.job.InputsUploaded {
-		missing["inputs"] = true
-	}
+	inputs := filepath.Join(dir, "inputs.npy")
+	_, statErr := os.Stat(inputs)
+	haveInputs := r.state.InputsBuilt && statErr == nil
+	needPipeline := len(build) > 0 || missing["inputs"] && !haveInputs
+
+	// missing loses an entry once the server has confirmed it.
 	sent := startDelivery()
-	deliver := func(name string, send func() error) {
+	deliver := func(name string, send func() error, confirmed func()) {
 		sent.tasks <- func() {
 			if ctx.Err() != nil {
 				return
 			}
-			err := send()
+			sent.mu.Lock()
+			early := missing["inputs"] && name != "inputs"
+			sent.mu.Unlock()
+			err := errors.New("the test images are not uploaded yet")
+			if !early {
+				err = send()
+			}
 			stopOn(err)
+			if err == nil {
+				err = r.state.update(confirmed)
+			}
 			sent.mu.Lock()
 			defer sent.mu.Unlock()
 			if err != nil {
@@ -504,39 +631,93 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 			}
 		}
 	}
-
 	queued := r.job.InputsUploaded
 	var inputsTooLarge bool
-	runErr := runDriver(ctx, r.deps.driver, r.driverArgs(files, dir), func(m driverMessage) {
-		switch m.Type {
-		case "breakpoint":
-			mu.Lock()
-			step, recipe = m.Step, m.Recipe
-			mu.Unlock()
-			fmt.Fprintln(r.stdout, strings.TrimSpace("Step: "+m.Step+" "+m.Recipe))
-			report()
-			if m.InputsPath != "" && !queued {
-				queued = true
-				deliver("inputs", func() error {
-					err := r.api.upload(ctx, "/inputs", m.InputsPath, nil)
-					inputsTooLarge = errors.Is(err, errTooLarge)
-					return err
-				})
-			}
-		case "candidate":
-			sent.mu.Lock()
-			wanted := missing[m.Recipe]
-			sent.mu.Unlock()
-			if !wanted {
-				return
-			}
-			deliver(m.Recipe, func() error { return r.sendCandidate(ctx, m) })
+	sendInputs := func(path string) {
+		if queued {
+			return
 		}
-	})
+		queued = true
+		deliver("inputs", func() error {
+			err := r.api.upload(ctx, "/inputs", path, nil)
+			inputsTooLarge = errors.Is(err, errTooLarge)
+			return err
+		}, func() { r.state.InputsUploaded = true })
+	}
+	sendResult := func(m driverMessage) {
+		// A skipped or failed candidate has no file, so it needs no images first.
+		deliver(m.Recipe, func() error { return r.sendCandidate(ctx, m) }, func() {
+			done := r.state.Candidates[m.Recipe]
+			done.Uploaded = true
+			r.state.Candidates[m.Recipe] = done
+		})
+	}
+	// The pipeline writes the images again, so they are only sent once it has.
+	sendSaved := func() {
+		for _, m := range saved {
+			sendResult(m)
+		}
+		saved = nil
+	}
+
+	var runErr, saveErr error
+	if needPipeline {
+		args, err := r.resumeArgs(dir, build)
+		if err != nil {
+			return err
+		}
+		runErr = runDriver(ctx, r.deps.driver, append(r.driverArgs(files, dir), args...), func(m driverMessage) {
+			switch m.Type {
+			case "breakpoint":
+				mu.Lock()
+				step, recipe = m.Step, m.Recipe
+				mu.Unlock()
+				fmt.Fprintln(r.stdout, strings.TrimSpace("Step: "+m.Step+" "+m.Recipe))
+				report()
+				saveErr = errors.Join(saveErr, r.state.update(func() {
+					if m.BaselineAccuracy != nil {
+						r.state.BaselineAccuracy, r.state.BaselineTop5 = m.BaselineAccuracy, m.BaselineTop5
+					}
+					if m.Ranking != nil {
+						r.state.Ranking = m.Ranking
+					}
+					r.state.InputsBuilt = r.state.InputsBuilt || m.InputsPath != ""
+				}))
+				if m.InputsPath != "" {
+					sendInputs(m.InputsPath)
+					sendSaved()
+				}
+			case "candidate":
+				sent.mu.Lock()
+				wanted := missing[m.Recipe]
+				sent.mu.Unlock()
+				if !wanted {
+					return
+				}
+				saveErr = errors.Join(saveErr, r.state.update(func() {
+					if r.state.Candidates == nil {
+						r.state.Candidates = map[string]savedCandidate{}
+					}
+					r.state.Candidates[m.Recipe] = savedCandidate{driverMessage: m}
+				}))
+				sendResult(m)
+			}
+		})
+	} else {
+		mu.Lock()
+		step = "building"
+		mu.Unlock()
+		report()
+		sendInputs(inputs)
+		sendSaved()
+	}
 	close(sent.tasks)
 	sent.wg.Wait()
 	stopCheckIn()
 	checkIns.Wait()
+	if saveErr != nil {
+		fmt.Fprintf(r.stderr, "The progress of this test could not be saved: %v\n", saveErr)
+	}
 
 	// Everything confirmed: a check-in that then found the test finished is fine.
 	if len(missing) == 0 {

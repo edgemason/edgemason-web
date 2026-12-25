@@ -35,16 +35,19 @@ func installedDriver(goos string) pipelineDriver {
 
 // driverMessage is one line from the driver; see driver.py.
 type driverMessage struct {
-	Type         string   `json:"type"`
-	Step         string   `json:"step"`
-	Recipe       string   `json:"recipe"`
-	InputsPath   string   `json:"inputs_path"`
-	Status       string   `json:"status"`
-	Path         string   `json:"path"`
-	Accuracy     float64  `json:"accuracy"`
-	AccuracyTop5 *float64 `json:"accuracy_top5"`
-	AccuracyDrop float64  `json:"accuracy_drop"`
-	Reason       string   `json:"reason"`
+	Type             string          `json:"type"`
+	Step             string          `json:"step,omitempty"`
+	Recipe           string          `json:"recipe,omitempty"`
+	InputsPath       string          `json:"inputs_path,omitempty"`
+	BaselineAccuracy *float64        `json:"baseline_accuracy,omitempty"`
+	BaselineTop5     *float64        `json:"baseline_accuracy_top5,omitempty"`
+	Ranking          json.RawMessage `json:"ranking,omitempty"`
+	Status           string          `json:"status,omitempty"`
+	Path             string          `json:"path,omitempty"`
+	Accuracy         float64         `json:"accuracy"`
+	AccuracyTop5     *float64        `json:"accuracy_top5,omitempty"`
+	AccuracyDrop     float64         `json:"accuracy_drop"`
+	Reason           string          `json:"reason,omitempty"`
 }
 
 // runDriver runs the driver until it ends, calling handle for every message and
