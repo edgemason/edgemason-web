@@ -64,6 +64,26 @@ jobs:
       - name: Test agent
         run: mise run test
 
+  agent-tests-desktop:
+    name: Agent tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Vet agent
+        run: mise run vet
+
+      - name: Test agent
+        run: mise run test
+
   agent-build:
     name: Agent build (${{ matrix.arch }})
     runs-on: ubuntu-latest
@@ -73,20 +93,47 @@ jobs:
         arch:
           - arm64
           - armv6
+          - linux-amd64
+          - darwin-arm64
+          - windows-amd64
     steps:
       - uses: actions/checkout@v7
 
       - uses: jdx/mise-action@v5
 
       - name: Build agent (${{ matrix.arch }})
-        run: mise run build-${{ matrix.arch }}
-
-      - name: Verify ARM binary architecture
         run: |
-          out=$(file "agent/dist/edgemason-agent-${{ matrix.arch }}")
+          target="${{ matrix.arch }}"
+          case "$target" in arm64|armv6) target="linux-$target" ;; esac
+          mise exec -- bash agent/scripts/build.sh agent/dist "$target"
+
+      - name: Verify binary architecture
+        run: |
+          case "${{ matrix.arch }}" in
+            arm64) name=linux-arm64 want="ARM aarch64" ;;
+            armv6) name=linux-armv6 want="ELF 32-bit LSB executable, ARM" ;;
+            linux-amd64) name=linux-amd64 want="ELF 64-bit LSB executable, x86-64" ;;
+            darwin-arm64) name=darwin-arm64 want="Mach-O 64-bit.*arm64" ;;
+            windows-amd64) name=windows-amd64.exe want="PE32\+ executable.*x86-64" ;;
+          esac
+          out=$(file "agent/dist/edgemason-agent-$name")
           echo "$out"
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            echo "$out" | grep -q "ARM aarch64"
-          else
-            echo "$out" | grep -q "ELF 32-bit LSB executable, ARM"
-          fi
+          echo "$out" | grep -qE "$want"
+
+  agent-release-package:
+    name: Agent release package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      # Everything the release workflow does except publishing.
+      - name: Package a release for the current version
+        run: |
+          version=$(sed -n 's/.*AgentVersion *= *"\(.*\)".*/\1/p' agent/internal/doctor/facts.go)
+          mise exec -- bash agent/scripts/package-release.sh "agent-v$version" agent/dist/release
+          cd agent/dist/release
+          sha256sum --check SHA256SUMS
+          ./edgemason-agent-linux-amd64 --version
+          ls -l
