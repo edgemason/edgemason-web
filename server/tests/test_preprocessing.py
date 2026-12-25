@@ -160,27 +160,11 @@ async def test_jobs_api_preprocess_mode_validation_and_ui(
     )
     device_id, _ = await pair_device(client, "alice")
 
-    async def _upload_pair() -> tuple[str, str]:
-        m_resp = await client.post(
-            "/api/v1/uploads/model",
-            files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-        )
-        assert m_resp.status_code == 200
-        d_resp = await client.post(
-            "/api/v1/uploads/dataset",
-            files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-        )
-        assert d_resp.status_code == 200
-        return m_resp.json()["upload_id"], d_resp.json()["upload_id"]
-
     # 1. Invalid preprocess_mode -> 400 + ProblemError
-    m_id, d_id = await _upload_pair()
     bad_resp = await client.post(
         "/api/v1/jobs",
         json={
             "device_id": device_id,
-            "model_upload_id": m_id,
-            "dataset_upload_id": d_id,
             "limit_latency_ms": 20,
             "limit_memory_mb": 500,
             "limit_accuracy_drop": 0.05,
@@ -196,8 +180,6 @@ async def test_jobs_api_preprocess_mode_validation_and_ui(
         "/api/v1/jobs",
         json={
             "device_id": device_id,
-            "model_upload_id": m_id,
-            "dataset_upload_id": d_id,
             "limit_latency_ms": 20,
             "limit_memory_mb": 500,
             "limit_accuracy_drop": 0.05,
@@ -211,13 +193,10 @@ async def test_jobs_api_preprocess_mode_validation_and_ui(
 
     # 3. All valid modes accepted & rendered on /jobs/{id}
     for mode in ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255"):
-        m_id, d_id = await _upload_pair()
         resp = await client.post(
             "/api/v1/jobs",
             json={
                 "device_id": device_id,
-                "model_upload_id": m_id,
-                "dataset_upload_id": d_id,
                 "limit_latency_ms": 20,
                 "limit_memory_mb": 500,
                 "limit_accuracy_drop": 0.05,

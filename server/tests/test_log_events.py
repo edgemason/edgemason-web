@@ -2,66 +2,45 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-import io
 import json
 import logging
 from pathlib import Path
 import re
-import zipfile
 
 from httpx import AsyncClient
 import pytest
 from sqlalchemy import select
 
 from app.models import Job
-from app.optimizer.runner import run_job
 from tests.conftest import pair_device, set_auth_user
+from tests.job_seed import auth, measurement, seed_job
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
 async def _create_toy_job(
     client: AsyncClient,
+    app,
     user_handle: str = "alice",
-    limit_accuracy_drop: float = 0.05,
-    limit_latency_ms: int = 25,
 ) -> tuple[int, str, int]:
-    device_id, token = await pair_device(client, user_handle)
-    m_resp = await client.post(
-        "/api/v1/uploads/model",
-        files={
-            "file": (
-                "toy_cifar.onnx",
-                (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(),
-                "application/octet-stream",
-            )
-        },
-    )
-    assert m_resp.status_code == 200
-    d_resp = await client.post(
-        "/api/v1/uploads/dataset",
-        files={
-            "file": (
-                "toy_dataset.zip",
-                (FIXTURES_DIR / "toy_dataset.zip").read_bytes(),
-                "application/zip",
-            )
-        },
-    )
-    assert d_resp.status_code == 200
-    j_resp = await client.post(
-        "/api/v1/jobs",
-        json={
-            "device_id": device_id,
-            "model_upload_id": m_resp.json()["upload_id"],
-            "dataset_upload_id": d_resp.json()["upload_id"],
-            "limit_latency_ms": limit_latency_ms,
-            "limit_memory_mb": 500,
-            "limit_accuracy_drop": limit_accuracy_drop,
-        },
-    )
-    assert j_resp.status_code == 201
-    return device_id, token, j_resp.json()["job_id"]
+    """A running job with five models waiting for the Pi."""
+    device_id, token, job_id, _ = await seed_job(client, app, ["waiting"] * 5, user=user_handle)
+    set_auth_user(app, user_handle)
+    return device_id, token, job_id
+
+
+async def _measure_all(client: AsyncClient, device_id: int, token: str, result: dict) -> None:
+    while True:
+        work = await client.get(f"/api/v1/devices/{device_id}/work", headers=auth(token))
+        if work.status_code == 204:
+            return
+        data = work.json()
+        resp = await client.post(
+            f"/api/v1/jobs/{data['job_id']}/candidates/{data['candidate_id']}/measurement",
+            json=result,
+            headers=auth(token),
+        )
+        assert resp.status_code == 202
 
 
 @pytest.mark.asyncio
@@ -111,30 +90,8 @@ async def test_v4_job_created_not_on_replay_or_reject(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
     device_id, _ = await pair_device(client, "alice_v4")
-    m_resp = await client.post(
-        "/api/v1/uploads/model",
-        files={
-            "file": (
-                "toy_cifar.onnx",
-                (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(),
-                "application/octet-stream",
-            )
-        },
-    )
-    d_resp = await client.post(
-        "/api/v1/uploads/dataset",
-        files={
-            "file": (
-                "toy_dataset.zip",
-                (FIXTURES_DIR / "toy_dataset.zip").read_bytes(),
-                "application/zip",
-            )
-        },
-    )
     payload = {
         "device_id": device_id,
-        "model_upload_id": m_resp.json()["upload_id"],
-        "dataset_upload_id": d_resp.json()["upload_id"],
         "limit_latency_ms": 20,
         "limit_memory_mb": 500,
         "limit_accuracy_drop": 0.05,
@@ -156,37 +113,7 @@ async def test_v4_job_created_not_on_replay_or_reject(
 
     # Active jobs quota rejection -> no job_created
     app_instance.state.settings = replace(app_instance.state.settings, quota_active_jobs=1)
-    m2 = await client.post(
-        "/api/v1/uploads/model",
-        files={
-            "file": (
-                "toy_cifar.onnx",
-                (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(),
-                "application/octet-stream",
-            )
-        },
-    )
-    d2 = await client.post(
-        "/api/v1/uploads/dataset",
-        files={
-            "file": (
-                "toy_dataset.zip",
-                (FIXTURES_DIR / "toy_dataset.zip").read_bytes(),
-                "application/zip",
-            )
-        },
-    )
-    r3 = await client.post(
-        "/api/v1/jobs",
-        json={
-            "device_id": device_id,
-            "model_upload_id": m2.json()["upload_id"],
-            "dataset_upload_id": d2.json()["upload_id"],
-            "limit_latency_ms": 20,
-            "limit_memory_mb": 500,
-            "limit_accuracy_drop": 0.05,
-        },
-    )
+    r3 = await client.post("/api/v1/jobs", json=payload)
     assert r3.status_code == 429
     assert capture_json_logs.events("job_created") == []
 
@@ -195,15 +122,10 @@ async def test_v4_job_created_not_on_replay_or_reject(
 async def test_v5_job_finished_succeeded_fields(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    device_id, _, job_id = await _create_toy_job(client, "alice_v5")
+    device_id, token, job_id = await _create_toy_job(client, app_instance, "alice_v5")
     capture_json_logs.clear()
 
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
+    await _measure_all(client, device_id, token, measurement())
 
     events = capture_json_logs.events("job_finished")
     assert len(events) == 1
@@ -213,26 +135,20 @@ async def test_v5_job_finished_succeeded_fields(
     assert ev["device_id"] == device_id
     assert isinstance(ev["user_id"], int)
     assert ev["status"] == "succeeded"
+    assert ev["winner_recipe"] == "fp32"
     assert ev["failure_reason"] is None
     assert isinstance(ev["duration_s"], (int, float))
-    assert isinstance(ev["candidates"], dict)
-    assert ev["candidates"]["completed"] >= 3
-    assert set(ev["candidates"].keys()) == {"completed", "failed", "skipped", "pending", "running"}
+    assert ev["candidates"] == {"completed": 5, "failed": 0, "skipped": 0, "pending": 0, "running": 0}
 
 
 @pytest.mark.asyncio
 async def test_v6_job_finished_no_fit_is_info(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v6", limit_accuracy_drop=-0.01)
+    device_id, token, _ = await _create_toy_job(client, app_instance, "alice_v6")
     capture_json_logs.clear()
 
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
+    await _measure_all(client, device_id, token, {**measurement(), "p50_ms": 500.0})
 
     events = capture_json_logs.events("job_finished")
     assert len(events) == 1
@@ -241,22 +157,13 @@ async def test_v6_job_finished_no_fit_is_info(
 
 
 @pytest.mark.asyncio
-async def test_v7_job_finished_dataset_missing_warning(
+async def test_v7_job_finished_failed_is_warning(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v7")
-    async with app_instance.state.session_maker() as db:
-        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-        assert job.dataset_path is not None
-        Path(job.dataset_path).unlink(missing_ok=True)
+    device_id, token, _ = await _create_toy_job(client, app_instance, "alice_v7")
     capture_json_logs.clear()
 
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
+    await _measure_all(client, device_id, token, measurement("failed"))
 
     events = capture_json_logs.events("job_finished")
     assert len(events) == 1
@@ -266,113 +173,8 @@ async def test_v7_job_finished_dataset_missing_warning(
 
 
 @pytest.mark.asyncio
-async def test_v8_job_finished_dataset_validation_error(
-    client: AsyncClient, app_instance, capture_json_logs
-) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v8")
-    async with app_instance.state.session_maker() as db:
-        job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-        assert job.dataset_path is not None
-        # Overwrite with an empty zip (invalid dataset)
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w"):
-            pass
-        Path(job.dataset_path).write_bytes(buf.getvalue())
-    capture_json_logs.clear()
-
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
-
-    events = capture_json_logs.events("job_finished")
-    assert len(events) == 1
-    assert events[0]["status"] == "failed"
-    assert events[0]["level"] == "WARNING"
-
-
-@pytest.mark.asyncio
-async def test_v9_job_finished_unexpected_exception_and_already_final(
-    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v9")
-
-    def _boom(*args, **kwargs):
-        raise RuntimeError("unexpected boom")
-
-    monkeypatch.setattr("app.optimizer.runner.load_and_validate_dataset", _boom)
-    capture_json_logs.clear()
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
-    events = capture_json_logs.events("job_finished")
-    assert len(events) == 1
-    assert events[0]["status"] == "failed"
-    assert events[0]["level"] == "WARNING"
-
-    # Already final job -> zero extra job_finished
-    capture_json_logs.clear()
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
-    assert capture_json_logs.events("job_finished") == []
-
-
-@pytest.mark.asyncio
-async def test_v10_job_finished_via_pi_measurement(
-    client: AsyncClient, app_instance, capture_json_logs
-) -> None:
-    device_id, token, job_id = await _create_toy_job(client, "alice_v10")
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=True,
-    )
-    capture_json_logs.clear()
-
-    while True:
-        w = await client.get(
-            f"/api/v1/devices/{device_id}/work",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        if w.status_code == 204:
-            break
-        assert w.status_code == 200
-        work = w.json()
-        m = await client.post(
-            f"/api/v1/jobs/{work['job_id']}/candidates/{work['candidate_id']}/measurement",
-            json={
-                "status": "completed",
-                "p50_ms": 12.0,
-                "p95_ms": 14.0,
-                "peak_memory_mb": 100.0,
-                "benchmark_runs": 50,
-                "warmup_runs": 5,
-                "agent_version": "0.1.0",
-                "bench_version": "0.3.0",
-            },
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        assert m.status_code == 202
-
-    events = capture_json_logs.events("job_finished")
-    assert len(events) == 1
-    assert events[0]["status"] == "succeeded"
-    assert events[0]["winner_recipe"] == "fp32"
-
-
-@pytest.mark.asyncio
 async def test_v11_cancel_logs_once(client: AsyncClient, app_instance, capture_json_logs) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v11")
+    _, _, job_id = await _create_toy_job(client, app_instance, "alice_v11")
     capture_json_logs.clear()
 
     c1 = await client.post(f"/api/v1/jobs/{job_id}/cancel")
@@ -486,7 +288,7 @@ async def test_v12_existing_events_structured(
 async def test_v13_job_finished_logged_after_commit(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v13")
+    _, _, job_id = await _create_toy_job(client, app_instance, "alice_v13")
     seen_db_status: list[str] = []
 
     async def _check_on_log() -> None:
@@ -509,25 +311,6 @@ async def test_v13_job_finished_logged_after_commit(
     assert len(capture_json_logs.events("job_finished")) == 1
     await _check_on_log()
     assert seen_db_status == ["cancelled"]
-
-
-@pytest.mark.asyncio
-async def test_v14_scan_and_runner_lines_carry_job_id(
-    client: AsyncClient, app_instance, capture_json_logs
-) -> None:
-    _, _, job_id = await _create_toy_job(client, "alice_v14")
-    capture_json_logs.clear()
-
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
-
-    scans = capture_json_logs.events("scan_started")
-    assert len(scans) >= 1
-    assert all(s.get("job_id") == job_id for s in scans)
 
 
 @pytest.mark.asyncio
@@ -555,46 +338,17 @@ async def test_p1_no_personal_data_in_logs(
     device_id = tok_resp.json()["device_id"]
     device_token = tok_resp.json()["device_token"]
 
-    m_resp = await client.post(
-        "/api/v1/uploads/model",
-        files={
-            "file": (
-                "toy_cifar.onnx",
-                (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(),
-                "application/octet-stream",
-            )
-        },
-    )
-    d_resp = await client.post(
-        "/api/v1/uploads/dataset",
-        files={
-            "file": (
-                "toy_dataset.zip",
-                (FIXTURES_DIR / "toy_dataset.zip").read_bytes(),
-                "application/zip",
-            )
-        },
-    )
     j_resp = await client.post(
         "/api/v1/jobs",
         json={
             "device_id": device_id,
-            "model_upload_id": m_resp.json()["upload_id"],
-            "dataset_upload_id": d_resp.json()["upload_id"],
             "limit_latency_ms": 20,
             "limit_memory_mb": 500,
             "limit_accuracy_drop": 0.05,
         },
     )
     assert j_resp.status_code == 201
-    job_id = j_resp.json()["job_id"]
-    await run_job(
-        job_id,
-        app_instance.state.session_maker,
-        app_instance.state.settings.artifact_dir,
-        await_device=False,
-    )
-    await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    await client.post(f"/api/v1/jobs/{j_resp.json()['job_id']}/cancel")
 
     all_text = "\n".join(capture_json_logs.raw_lines)
     assert "@example.com" not in all_text

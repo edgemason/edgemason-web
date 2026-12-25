@@ -40,11 +40,9 @@ async def _upload_dataset(client: AsyncClient) -> str:
     return resp.json()["upload_id"]
 
 
-def _job_payload(device_id: int, model_id: str, dataset_id: str, *, latency: int = 20) -> dict:
+def _job_payload(device_id: int, *, latency: int = 20) -> dict:
     return {
         "device_id": device_id,
-        "model_upload_id": model_id,
-        "dataset_upload_id": dataset_id,
         "limit_latency_ms": latency,
         "limit_memory_mb": 500,
         "limit_accuracy_drop": 0.05,
@@ -107,20 +105,6 @@ async def test_q3_unused_upload_quota_per_kind(app_instance, client: AsyncClient
 
     # Dataset uploads have their own separate unused quota.
     await _upload_dataset(client)
-
-
-@pytest.mark.asyncio
-async def test_q4_upload_allowed_after_using_in_job(app_instance, client: AsyncClient) -> None:
-    device_id, _ = await pair_device(client, "alice")
-    m1 = await _upload_model(client)
-    _m2 = await _upload_model(client)
-    d1 = await _upload_dataset(client)
-
-    create = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))
-    assert create.status_code == 201
-
-    # One unused model was consumed by the job, so a new model upload succeeds.
-    await _upload_model(client)
 
 
 @pytest.mark.asyncio
@@ -238,74 +222,44 @@ async def test_q7_rejected_uploads_do_not_consume_daily_count(
 
 
 @pytest.mark.asyncio
-async def test_q8_active_job_cap_preserves_uploads(app_instance, client: AsyncClient) -> None:
+async def test_q8_active_job_cap(app_instance, client: AsyncClient) -> None:
     device_id, _ = await pair_device(client, "alice")
-    app_instance.state.settings = replace(
-        app_instance.state.settings,
-        quota_unused_uploads=10,
-    )
+    for _ in range(2):
+        assert (await client.post("/api/v1/jobs", json=_job_payload(device_id))).status_code == 201
 
-    pairs = [(await _upload_model(client), await _upload_dataset(client)) for _ in range(3)]
-    for m_id, d_id in pairs[:2]:
-        assert (await client.post("/api/v1/jobs", json=_job_payload(device_id, m_id, d_id))).status_code == 201
-
-    m3, d3 = pairs[2]
-    blocked = await client.post("/api/v1/jobs", json=_job_payload(device_id, m3, d3))
+    blocked = await client.post("/api/v1/jobs", json=_job_payload(device_id))
     assert blocked.status_code == 429
     assert blocked.json()["error"] == "too_many_active_jobs"
     assert int(blocked.headers["Retry-After"]) == 30
-
-    async with app_instance.state.session_maker() as db:
-        remaining = (
-            await db.execute(
-                select(Artifact.upload_id).where(Artifact.upload_id.in_([m3, d3]))
-            )
-        ).scalars().all()
-    assert set(remaining) == {m3, d3}
 
 
 @pytest.mark.asyncio
 async def test_q9_finished_job_frees_active_slot(app_instance, client: AsyncClient) -> None:
     device_id, _ = await pair_device(client, "alice")
-    app_instance.state.settings = replace(
-        app_instance.state.settings,
-        quota_unused_uploads=10,
-    )
 
-    m1, d1 = await _upload_model(client), await _upload_dataset(client)
-    m2, d2 = await _upload_model(client), await _upload_dataset(client)
-    m3, d3 = await _upload_model(client), await _upload_dataset(client)
-
-    j1 = (await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))).json()["job_id"]
-    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id, m2, d2))).status_code == 201
+    j1 = (await client.post("/api/v1/jobs", json=_job_payload(device_id))).json()["job_id"]
+    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id))).status_code == 201
 
     async with app_instance.state.session_maker() as db:
         await db.execute(update(Job).where(Job.id == j1).values(status="succeeded"))
         await db.commit()
 
-    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id, m3, d3))).status_code == 201
+    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id))).status_code == 201
 
 
 @pytest.mark.asyncio
 async def test_q10_daily_job_limit(app_instance, client: AsyncClient) -> None:
     device_id, _ = await pair_device(client, "alice")
-    app_instance.state.settings = replace(
-        app_instance.state.settings,
-        quota_unused_uploads=20,
-        rl_uploads_per_day=50,
-    )
 
     for _ in range(15):
-        m_id, d_id = await _upload_model(client), await _upload_dataset(client)
-        resp = await client.post("/api/v1/jobs", json=_job_payload(device_id, m_id, d_id))
+        resp = await client.post("/api/v1/jobs", json=_job_payload(device_id))
         assert resp.status_code == 201
         job_id = resp.json()["job_id"]
         async with app_instance.state.session_maker() as db:
             await db.execute(update(Job).where(Job.id == job_id).values(status="succeeded"))
             await db.commit()
 
-    m16, d16 = await _upload_model(client), await _upload_dataset(client)
-    blocked = await client.post("/api/v1/jobs", json=_job_payload(device_id, m16, d16))
+    blocked = await client.post("/api/v1/jobs", json=_job_payload(device_id))
     assert blocked.status_code == 429
     assert blocked.json()["error"] == "job_daily_limit"
     assert int(blocked.headers["Retry-After"]) >= 1
@@ -316,22 +270,13 @@ async def test_q11_concurrent_job_creates_serialized_by_user_lock(
     app_instance, client: AsyncClient
 ) -> None:
     device_id, _ = await pair_device(client, "alice")
-    app_instance.state.settings = replace(
-        app_instance.state.settings,
-        quota_unused_uploads=10,
-    )
+    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id))).status_code == 201
 
-    m1, d1 = await _upload_model(client), await _upload_dataset(client)
-    m2, d2 = await _upload_model(client), await _upload_dataset(client)
-    m3, d3 = await _upload_model(client), await _upload_dataset(client)
-
-    assert (await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))).status_code == 201
-
-    async def _post_concurrent(m_id: str, d_id: str):
+    async def _post_concurrent():
         async with AsyncClient(transport=ASGITransport(app=app_instance), base_url="http://testserver") as ac:
-            return await ac.post("/api/v1/jobs", json=_job_payload(device_id, m_id, d_id))
+            return await ac.post("/api/v1/jobs", json=_job_payload(device_id))
 
-    r2, r3 = await asyncio.gather(_post_concurrent(m2, d2), _post_concurrent(m3, d3))
+    r2, r3 = await asyncio.gather(_post_concurrent(), _post_concurrent())
     assert sorted([r2.status_code, r3.status_code]) == [201, 429]
 
     async with app_instance.state.session_maker() as db:
@@ -349,17 +294,7 @@ async def test_q12_idempotent_job_creation_sequential_and_concurrent(
 ) -> None:
     device_id, _ = await pair_device(client, "alice")
 
-    wake_calls = 0
-
-    class _WakeSpy:
-        def set(self) -> None:
-            nonlocal wake_calls
-            wake_calls += 1
-
-    app_instance.state.worker_wakeup = _WakeSpy()
-
-    m1, d1 = await _upload_model(client), await _upload_dataset(client)
-    payload = _job_payload(device_id, m1, d1)
+    payload = _job_payload(device_id)
     headers = {"Idempotency-Key": "job-key-123"}
 
     r1, r2 = await asyncio.gather(
@@ -377,7 +312,6 @@ async def test_q12_idempotent_job_creation_sequential_and_concurrent(
     async with app_instance.state.session_maker() as db:
         total_jobs = (await db.execute(select(func.count()).select_from(Job))).scalar_one()
     assert total_jobs == 1
-    assert wake_calls == 1
 
 
 @pytest.mark.asyncio
@@ -385,11 +319,10 @@ async def test_q13_idempotency_mismatch_and_invalid_key(
     app_instance, client: AsyncClient
 ) -> None:
     device_id, _ = await pair_device(client, "alice")
-    m1, d1 = await _upload_model(client), await _upload_dataset(client)
 
     bad = await client.post(
         "/api/v1/jobs",
-        json=_job_payload(device_id, m1, d1),
+        json=_job_payload(device_id),
         headers={"Idempotency-Key": "bad key with spaces!"},
     )
     assert bad.status_code == 400
@@ -397,14 +330,14 @@ async def test_q13_idempotency_mismatch_and_invalid_key(
 
     ok = await client.post(
         "/api/v1/jobs",
-        json=_job_payload(device_id, m1, d1, latency=20),
+        json=_job_payload(device_id, latency=20),
         headers={"Idempotency-Key": "valid_key-1"},
     )
     assert ok.status_code == 201
 
     conflict = await client.post(
         "/api/v1/jobs",
-        json=_job_payload(device_id, m1, d1, latency=99),
+        json=_job_payload(device_id, latency=99),
         headers={"Idempotency-Key": "valid_key-1"},
     )
     assert conflict.status_code == 422
@@ -422,22 +355,20 @@ async def test_q14_master_switch_off_skips_quotas_keeps_idempotency(
     )
 
     # Exceed unused upload quota (2) -> allowed when master switch is off.
-    m1, d1 = await _upload_model(client), await _upload_dataset(client)
-    m2, d2 = await _upload_model(client), await _upload_dataset(client)
-    m3, d3 = await _upload_model(client), await _upload_dataset(client)
+    for _ in range(3):
+        await _upload_model(client)
 
     # Exceed active job quota (2) -> allowed when master switch is off.
-    r1 = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1), headers={"Idempotency-Key": "k1"})
-    r2 = await client.post("/api/v1/jobs", json=_job_payload(device_id, m2, d2), headers={"Idempotency-Key": "k2"})
-    r3 = await client.post("/api/v1/jobs", json=_job_payload(device_id, m3, d3), headers={"Idempotency-Key": "k3"})
-    assert r1.status_code == 201
-    assert r2.status_code == 201
-    assert r3.status_code == 201
+    created = [
+        await client.post("/api/v1/jobs", json=_job_payload(device_id), headers={"Idempotency-Key": key})
+        for key in ("k1", "k2", "k3")
+    ]
+    assert [r.status_code for r in created] == [201, 201, 201]
 
     # Idempotency still applies when master switch is off.
-    dup = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1), headers={"Idempotency-Key": "k1"})
+    dup = await client.post("/api/v1/jobs", json=_job_payload(device_id), headers={"Idempotency-Key": "k1"})
     assert dup.status_code == 200
-    assert dup.json()["job_id"] == r1.json()["job_id"]
+    assert dup.json()["job_id"] == created[0].json()["job_id"]
 
 
 @pytest.mark.asyncio
@@ -499,38 +430,6 @@ async def test_q16_replacement_only_affects_same_kind(
             )
         ).scalars().all()
     assert ds_rows == [d1]
-
-
-@pytest.mark.asyncio
-async def test_q17_job_used_upload_is_never_deleted(
-    app_instance, client: AsyncClient
-) -> None:
-    device_id, _ = await pair_device(client, "alice")
-    m1 = await _upload_model(client)
-    d1 = await _upload_dataset(client)
-    create = await client.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))
-    assert create.status_code == 201
-    job_id = create.json()["job_id"]
-
-    async with app_instance.state.session_maker() as db:
-        job_model_path = Path(
-            (await db.execute(select(Job.model_path).where(Job.id == job_id))).scalar_one()
-        )
-    assert job_model_path.exists()
-
-    m2 = await _upload_model(client)
-    m3 = await _upload_model(client)
-    m4 = await _upload_model(client)
-
-    assert job_model_path.exists()
-    async with app_instance.state.session_maker() as db:
-        rows = (
-            await db.execute(
-                select(Artifact.upload_id).where(Artifact.kind == "model")
-            )
-        ).scalars().all()
-    assert set(rows) == {m3, m4}
-    assert m2 not in rows
 
 
 @pytest.mark.asyncio
@@ -713,70 +612,3 @@ async def test_q21_replaces_until_room_with_inflight_upload(
             )
         ).scalar_one()
     assert count == 2
-
-
-@pytest.mark.asyncio
-async def test_q22_replace_vs_job_create_race_serializes_on_user_lock(
-    app_instance, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    device_id, _ = await pair_device(client, "alice")
-    m1 = await _upload_model(client)
-    m2 = await _upload_model(client)
-    d1 = await _upload_dataset(client)
-
-    # Return the already-persisted User directly from current_user so the test
-    # isolates the FOR UPDATE lock inside create_job vs upload_gate (not upsert_user).
-    from app.auth import current_user
-    from app.models import User
-
-    async with app_instance.state.session_maker() as db:
-        alice_user = (
-            await db.execute(select(User).where(User.email == "alice@example.com"))
-        ).scalar_one()
-
-    app_instance.dependency_overrides[current_user] = lambda: alice_user
-
-    from sqlalchemy.ext.asyncio import AsyncSession
-
-    orig_flush = AsyncSession.flush
-    flushed_job = asyncio.Event()
-    release_job = asyncio.Event()
-
-    async def _slow_job_flush(self, *args, **kwargs):
-        has_job = any(isinstance(obj, Job) for obj in self.new)
-        res = await orig_flush(self, *args, **kwargs)
-        if has_job:
-            flushed_job.set()
-            await release_job.wait()
-        return res
-
-    monkeypatch.setattr(AsyncSession, "flush", _slow_job_flush)
-
-    async def _post_job():
-        async with AsyncClient(transport=ASGITransport(app=app_instance), base_url="http://testserver") as ac:
-            return await ac.post("/api/v1/jobs", json=_job_payload(device_id, m1, d1))
-
-    t_job = asyncio.create_task(_post_job())
-    await flushed_job.wait()
-
-    async def _post_upload():
-        async with AsyncClient(transport=ASGITransport(app=app_instance), base_url="http://testserver") as ac:
-            return await ac.post(
-                "/api/v1/uploads/model",
-                files={"file": ("toy_cifar.onnx", _toy_model_bytes(), "application/octet-stream")},
-            )
-
-    t_upload = asyncio.create_task(_post_upload())
-    await asyncio.sleep(0.05)
-    release_job.set()
-
-    r_job, r_upload = await asyncio.gather(t_job, t_upload)
-    assert r_job.status_code == 201, r_job.text
-    assert r_upload.status_code == 200, r_upload.text
-
-    job_id = r_job.json()["job_id"]
-    async with app_instance.state.session_maker() as db:
-        job_model = Path(
-            (await db.execute(select(Job.model_path).where(Job.id == job_id))).scalar_one()
-        )
-    assert job_model.exists()
