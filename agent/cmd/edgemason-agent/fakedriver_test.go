@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,9 +25,24 @@ type fakeDriver struct {
 	Forever bool              // never finish the layer scan
 	Skipped map[string]string // recipe -> reason
 	Failed  map[string]string
+	HangAt  string // stop for good before building this recipe
+	Workers string // start a worker process that keeps writing to this file
 }
 
+// It can also stand in for a whole agent, so that one can be killed, and for a
+// worker process of the pipeline.
+const (
+	fakeAgentEnv  = "EDGEMASON_FAKE_AGENT"
+	fakeWorkerEnv = "EDGEMASON_FAKE_WORKER"
+)
+
 func TestMain(m *testing.M) {
+	if file := os.Getenv(fakeWorkerEnv); file != "" {
+		for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(20 * time.Millisecond) {
+			appendLine(file, "working")
+		}
+		os.Exit(0)
+	}
 	if raw := os.Getenv(fakeDriverEnv); raw != "" {
 		var f fakeDriver
 		if err := json.Unmarshal([]byte(raw), &f); err != nil {
@@ -33,6 +50,22 @@ func TestMain(m *testing.M) {
 		}
 		f.run(os.Args[1:])
 		os.Exit(0)
+	}
+	if raw := os.Getenv(fakeAgentEnv); raw != "" {
+		var agent fakeAgent
+		if err := json.Unmarshal([]byte(raw), &agent); err != nil {
+			panic(err)
+		}
+		deps := scanDeps{
+			goos: "linux", dialogs: &fakeDialogs{}, driver: agent.Driver.command,
+			dataDir: agent.Data, client: newScanHTTPClient(),
+			checkIn: 20 * time.Millisecond, stall: time.Minute, lockPoll: 10 * time.Millisecond,
+		}
+		code, err := runScan(os.Args[1:], os.Stdout, os.Stderr, deps)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		os.Exit(code)
 	}
 	os.Exit(m.Run())
 }
@@ -46,13 +79,40 @@ func flagValue(args []string, name string) string {
 	return ""
 }
 
-func (f fakeDriver) trace(line string) {
-	out, err := os.OpenFile(f.Trace, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+type fakeAgent struct {
+	Data   string
+	Driver fakeDriver
+}
+
+func (f fakeDriver) command(args ...string) (*exec.Cmd, error) {
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), fakeDriverEnv+"="+string(raw))
+	return cmd, nil
+}
+
+func appendLine(path, line string) {
+	out, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		panic(err)
 	}
 	defer out.Close()
 	fmt.Fprintln(out, line)
+}
+
+func (f fakeDriver) trace(line string) { appendLine(f.Trace, line) }
+
+// hang waits to be killed. Like the real driver it also ends when the agent
+// that started it is gone.
+func hang() {
+	parent := os.Getppid()
+	for start := time.Now(); time.Since(start) < time.Minute && os.Getppid() == parent; {
+		time.Sleep(20 * time.Millisecond)
+	}
+	os.Exit(3)
 }
 
 func (f fakeDriver) run(args []string) {
@@ -98,12 +158,46 @@ func (f fakeDriver) run(args []string) {
 	case f.Die:
 		os.Exit(3)
 	case f.Forever:
-		time.Sleep(time.Hour)
+		if f.Workers != "" {
+			worker := exec.Command(os.Args[0])
+			worker.Env = append(os.Environ(), fakeWorkerEnv+"="+f.Workers)
+			if err := worker.Start(); err != nil {
+				panic(err)
+			}
+		}
+		hang()
 	}
 	time.Sleep(time.Duration(f.ScanMs) * time.Millisecond)
 
-	for _, recipe := range []string{"fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"} {
-		ask(map[string]any{"type": "breakpoint", "step": "building", "recipe": recipe, "inputs_path": inputs, "ranking": []string{}})
+	// As in the real driver, a saved ranking replaces the scan.
+	ranking := json.RawMessage(`[{"node":"conv1","sensitivity":0.5}]`)
+	if file := flagValue(args, "--ranking-file"); file != "" {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			panic(err)
+		}
+		ranking = data
+	} else {
+		f.trace("scanned")
+	}
+	only := allRecipes
+	for i, arg := range args {
+		if arg == "--only" {
+			only = strings.Split(args[i+1], ",")
+		}
+	}
+	if slices.Equal(only, []string{""}) {
+		only = nil
+		ask(map[string]any{"type": "breakpoint", "step": "building", "inputs_path": inputs, "ranking": ranking})
+	}
+	for _, recipe := range allRecipes {
+		if !slices.Contains(only, recipe) {
+			continue
+		}
+		if recipe == f.HangAt {
+			hang()
+		}
+		ask(map[string]any{"type": "breakpoint", "step": "building", "recipe": recipe, "inputs_path": inputs, "ranking": ranking})
 		result := map[string]any{"type": "candidate", "recipe": recipe}
 		if reason := f.Skipped[recipe]; reason != "" {
 			result["status"], result["reason"] = "skipped", reason

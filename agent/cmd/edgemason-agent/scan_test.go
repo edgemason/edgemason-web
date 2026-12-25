@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,6 +27,8 @@ type received struct {
 	call   string // "PUT inputs", "PUT candidates/fp32", "POST progress", ...
 	fields map[string]string
 	file   string
+	job    string
+	token  string
 }
 
 // fakeServer plays the agent endpoints of one job.
@@ -39,10 +40,18 @@ type fakeServer struct {
 	email  string
 	status map[string]int // call -> status it is answered with instead of 200
 	delay  map[string]time.Duration
+	tokens []string          // accepted
+	done   map[string]string // recipe -> status of what was delivered, or "inputs"
+	fails  map[string]int    // call -> how often it is still answered with 502
+	down   bool              // every connection is dropped
+	hook   func(call string) // runs before a call is answered
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
-	s := &fakeServer{t: t, email: "alice@example.com", status: map[string]int{}, delay: map[string]time.Duration{}}
+	s := &fakeServer{
+		t: t, email: "alice@example.com", status: map[string]int{}, delay: map[string]time.Duration{},
+		tokens: []string{testScanToken}, done: map[string]string{}, fails: map[string]int{},
+	}
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	s.url = srv.URL
@@ -50,19 +59,26 @@ func newFakeServer(t *testing.T) *fakeServer {
 }
 
 func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	call := r.Method + " " + strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/api/v1/agent/jobs/42"), "/")
-	if r.Header.Get("Authorization") != "Bearer "+testScanToken {
-		s.t.Errorf("%s: wrong Authorization %q", call, r.Header.Get("Authorization"))
+	job, path, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/api/v1/agent/jobs/"), "/")
+	call := r.Method + " " + path
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	got := received{call: call, job: job, token: token, fields: map[string]string{}}
+	s.mu.Lock()
+	hook, down := s.hook, s.down
+	s.mu.Unlock()
+	if hook != nil {
+		hook(call)
 	}
-	got := received{call: call, fields: map[string]string{}}
+	if down {
+		panic(http.ErrAbortHandler)
+	}
 	switch {
 	case r.Method == http.MethodPut:
 		if r.ContentLength <= 0 {
 			s.t.Errorf("%s: no Content-Length", call)
 		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
-			s.t.Errorf("%s: %v", call, err)
-			return
+			return // the sender gave up or was killed
 		}
 		for name, values := range r.MultipartForm.Value {
 			got.fields[name] = values[0]
@@ -87,6 +103,13 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.calls = append(s.calls, got)
 	status, delay := s.status[call], s.delay[call]
+	if s.fails[call] > 0 {
+		s.fails[call]--
+		status = http.StatusBadGateway
+	}
+	if !slices.Contains(s.tokens, token) {
+		status = http.StatusUnauthorized
+	}
 	s.mu.Unlock()
 	time.Sleep(delay)
 
@@ -96,20 +119,35 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if call != "GET " {
+		recipe, outcome := strings.CutSuffix(strings.TrimPrefix(path, "candidates/"), "/outcome")
+		s.mu.Lock()
+		switch {
+		case call == "PUT inputs":
+			s.done["inputs"] = "uploaded"
+		case r.Method == http.MethodPut:
+			s.done[recipe] = "uploaded"
+		case outcome:
+			s.done[recipe] = got.fields["status"]
+		}
+		s.mu.Unlock()
 		_, _ = w.Write([]byte(`{"stored":true}`))
 		return
 	}
+	s.mu.Lock()
+	email, inputs := s.email, s.done["inputs"] != ""
 	var candidates []map[string]any
 	for _, recipe := range allRecipes {
-		candidates = append(candidates, map[string]any{"recipe": recipe, "status": "pending", "uploaded": false})
+		status, uploaded := "pending", s.done[recipe] == "uploaded"
+		if done := s.done[recipe]; done != "" && !uploaded {
+			status = done
+		}
+		candidates = append(candidates, map[string]any{"recipe": recipe, "status": status, "uploaded": uploaded})
 	}
-	s.mu.Lock()
-	email := s.email
 	s.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"account_email": email, "device_name": "kitchen pi", "preprocess_mode": "imagenet_meanstd",
 		"ram_available_mb": 512.5, "max_model_bytes": 1000, "max_inputs_bytes": 1000,
-		"inputs_uploaded": false, "candidates": candidates,
+		"inputs_uploaded": inputs, "candidates": candidates,
 	})
 }
 
@@ -211,22 +249,15 @@ func (s *scanner) write(path, text string) {
 }
 
 func (s *scanner) deps() scanDeps {
-	raw, err := json.Marshal(s.driver)
-	if err != nil {
-		s.t.Fatal(err)
-	}
 	return scanDeps{
-		goos:    "linux",
-		dialogs: s.dialogs,
-		driver: func(args ...string) (*exec.Cmd, error) {
-			cmd := exec.Command(os.Args[0], args...)
-			cmd.Env = append(os.Environ(), fakeDriverEnv+"="+string(raw))
-			return cmd, nil
-		},
-		dataDir: s.data,
-		client:  newScanHTTPClient(),
-		checkIn: s.checkIn,
-		stall:   time.Minute,
+		goos:     "linux",
+		dialogs:  s.dialogs,
+		driver:   s.driver.command,
+		dataDir:  s.data,
+		client:   newScanHTTPClient(),
+		checkIn:  s.checkIn,
+		stall:    time.Minute,
+		lockPoll: 10 * time.Millisecond,
 	}
 }
 
@@ -262,6 +293,27 @@ func (s *scanner) jobFolders() []string {
 
 // starts are the driver's argument lines, one per start.
 func (s *scanner) starts() []string {
+	var out []string
+	for _, line := range s.traced() {
+		if line != "scanned" {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// scans is how often the driver scanned the layers.
+func (s *scanner) scans() int {
+	n := 0
+	for _, line := range s.traced() {
+		if line == "scanned" {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *scanner) traced() []string {
 	data, _ := os.ReadFile(s.driver.Trace)
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }

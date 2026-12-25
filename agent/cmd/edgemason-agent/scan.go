@@ -29,13 +29,14 @@ const (
 )
 
 type scanDeps struct {
-	goos    string
-	dialogs dialogs
-	driver  pipelineDriver
-	dataDir string // job folders go in its "jobs" folder
-	client  *http.Client
-	checkIn time.Duration
-	stall   time.Duration
+	goos     string
+	dialogs  dialogs
+	driver   pipelineDriver
+	dataDir  string // job folders go in its "jobs" folder
+	client   *http.Client
+	checkIn  time.Duration
+	stall    time.Duration
+	lockPoll time.Duration // how often a waiting test looks at the lock
 }
 
 func defaultScanDeps() (scanDeps, error) {
@@ -44,13 +45,14 @@ func defaultScanDeps() (scanDeps, error) {
 		return scanDeps{}, err
 	}
 	return scanDeps{
-		goos:    runtime.GOOS,
-		dialogs: newDialogs(runtime.GOOS),
-		driver:  installedDriver(runtime.GOOS),
-		dataDir: data,
-		client:  newScanHTTPClient(),
-		checkIn: 60 * time.Second,
-		stall:   2 * time.Minute,
+		goos:     runtime.GOOS,
+		dialogs:  newDialogs(runtime.GOOS),
+		driver:   installedDriver(runtime.GOOS),
+		dataDir:  data,
+		client:   newScanHTTPClient(),
+		checkIn:  60 * time.Second,
+		stall:    2 * time.Minute,
+		lockPoll: time.Second,
 	}, nil
 }
 
