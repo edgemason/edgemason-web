@@ -1,0 +1,21 @@
+[project]
+name = "edgemason-pipeline"
+version = "0.1.0"
+requires-python = "==3.13.*"
+dependencies = [
+    "numpy==2.5.5",
+    "onnx==1.23.2",
+    "onnxruntime==1.32.0",
+    "pillow==13.0.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=9.2.0"]
+
+[tool.uv]
+# The user's computer runs plain `uv sync --locked`; tests use `uv run --group dev pytest`.
+default-groups = []
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
