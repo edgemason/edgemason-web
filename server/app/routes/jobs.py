@@ -344,13 +344,16 @@ async def cancel_job(
 ) -> dict:
 
     job = (
-        await db.execute(select(Job).where(Job.id == job_id, Job.owner_id == user.id))
+        await db.execute(
+            select(Job).where(Job.id == job_id, Job.owner_id == user.id).with_for_update()
+        )
     ).scalar_one_or_none()
     if job is None:
         raise ProblemError(404, "job_not_found", "Job not found")
 
     if job.status in ("pending", "running"):
         job.status = "cancelled"
+        job.progress_label = "cancelled by user"
         if job.finished_at is None:
             job.finished_at = datetime.now(UTC)
         await db.commit()

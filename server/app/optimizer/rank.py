@@ -1,5 +1,8 @@
 from datetime import UTC, datetime
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models import Job, JobCandidate
 
 PREFERENCE_ORDER = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
@@ -71,3 +74,38 @@ def select_winner(job: Job, candidates: list[JobCandidate]) -> JobCandidate | No
         job.failure_reason = "all_candidates_failed"
         job.progress_label = "failed"
     return None
+
+
+async def finalize_if_done(
+    db: AsyncSession, job_id: int
+) -> tuple[Job | None, list[JobCandidate], bool]:
+    """Close the job if no candidate is still open. The one place that decides this.
+
+    Locks the job row and re-reads everything, so two results arriving at once cannot
+    both see the other one as open. Lock order everywhere: job row, then candidate rows.
+    Call before commit; after the commit, log job_finished if the third value is True.
+    """
+    await db.flush()
+    job = (
+        await db.execute(
+            select(Job).where(Job.id == job_id).with_for_update().execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    cands = list(
+        (
+            await db.execute(
+                select(JobCandidate)
+                .where(JobCandidate.job_id == job_id)
+                .order_by(JobCandidate.id.asc())
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if job is None or job.status != "running":
+        return job, cands, False
+    if any(c.status in ("pending", "running") for c in cands):
+        return job, cands, False
+    select_winner(job, cands)
+    return job, cands, True
