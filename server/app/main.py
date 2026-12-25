@@ -8,6 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.cleanup import run_cleanup_loop
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler, rate_limited
@@ -15,13 +16,10 @@ from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
 from app.routes import agent, devices, jobs, pairing, reports, uploads, work
 from app.schema import load_report_validator
-from app.storage import ensure_artifact_dirs, sweep_stale_tmp
-from app.worker import run_worker_loop
+from app.storage import ensure_artifact_dirs
 
 
-# The server-side optimizer is switched off: the user's computer does that work (P10),
-# and it would fail every new job, which has no files. It goes away with the old code.
-def create_app(settings: Settings | None = None, start_worker: bool = False) -> FastAPI:
+def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> FastAPI:
     cfg = settings or get_settings()
     setup_logging(cfg)
     http_logger = logging.getLogger("app.http")
@@ -29,24 +27,22 @@ def create_app(settings: Settings | None = None, start_worker: bool = False) -> 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine, session_maker = create_engine_and_sessionmaker(cfg.database_url)
-        wakeup = asyncio.Event()
         app.state.settings = cfg
         app.state.engine = engine
         app.state.session_maker = session_maker
         app.state.report_validator = load_report_validator(cfg.schema_path)
-        app.state.worker_wakeup = wakeup
         ensure_artifact_dirs(cfg.artifact_dir)
-        sweep_stale_tmp(cfg.artifact_dir, max_age_hours=cfg.unused_upload_ttl_hours)
+        # The cleanup has the old optimizer worker's place, also in /livez and /healthz.
         worker_task = (
             asyncio.create_task(
-                run_worker_loop(
+                run_cleanup_loop(
                     session_maker,
                     cfg.artifact_dir,
-                    wakeup,
-                    unused_upload_ttl_hours=cfg.unused_upload_ttl_hours,
+                    unfinished_job_days=cfg.unfinished_job_days,
+                    tmp_max_age_hours=cfg.unused_upload_ttl_hours,
                 )
             )
-            if start_worker
+            if start_cleanup
             else None
         )
         app.state.worker_task = worker_task

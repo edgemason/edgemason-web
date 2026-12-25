@@ -19,7 +19,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 
 ## Repo Layout
 
-- `server/` — FastAPI API, background optimizer worker, Alembic migrations, and pytest suite
+- `server/` — FastAPI API, hourly file cleanup, Alembic migrations, and pytest suite
 - `agent/` — Go agent for the Raspberry Pi (`doctor`, `pair`, `report`, `setup`, `work`)
 - `web/` — Next.js web UI with Clerk authentication and API proxy rewrites
 - `contracts/` — JSON Schema (`capability-report.v1.schema.json`) and verdict test cases (`verdict_cases.json`) shared between agent and server
@@ -176,6 +176,15 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 - No image may appear in both `calibration/` and `eval/` (checked by SHA-256).
 - Supported preprocessing modes (`preprocess_mode`): `zero_to_one`, `imagenet_meanstd`, `symmetric`, `caffe`, `raw_0_255`.
 
+## What the Server Keeps
+
+- **Kept for good:** every test's details and results, and every model the Pi measured. They stay downloadable from the job page. Storage only grows, by about twice the original model's size per finished test, so watch the disk. `ARTIFACT_DIR` needs a persistent disk.
+- **Test images** (`inputs.npy`): deleted when the test ends, however it ends.
+- **Models that were never measured** (cancelled, failed or skipped): deleted 1 day after the test ends.
+- **Unfinished tests:** closed as `failed` after `EDGEMASON_UNFINISHED_JOB_DAYS` days, which frees the active-job slot.
+
+A cleanup task does this when the server starts and then every hour. Its first run also tidies tests that finished before this existed: it removes their old image copies and unmeasured models, and keeps their results and downloadable models. A folder whose job is not in the database is left alone and logged as `cleanup_failed`.
+
 ## Configuration Reference
 
 > **Migration notes:**
@@ -219,6 +228,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 | `EDGEMASON_BENCHMARK_SILENT_AFTER_MIN` | `20` | Minutes mid-benchmark before showing silent-device alert |
 | `EDGEMASON_DEVICE_OFFLINE_AFTER_MIN` | `3` | Minutes since last poll before showing offline alert |
 | `EDGEMASON_SCAN_SILENT_AFTER_MIN` | `5` | Minutes without a check-in from your computer before the job page says so |
+| `EDGEMASON_UNFINISHED_JOB_DAYS` | `7` | Days after which a test that never finished is closed as `failed` (finished tests are never touched) |
 | `EDGEMASON_LOG_FORMAT` | `json` | Log format (`json` or `text`) |
 | `EDGEMASON_LOG_LEVEL` | `INFO` | Minimum log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) |
 | `EDGEMASON_HEALTHZ_DB_TIMEOUT_S` | `2.0` | `/healthz` database `SELECT 1` timeout in seconds |
@@ -259,7 +269,7 @@ GitHub Actions CI runs the server tests and the agent vet, tests, and `arm64`/`a
 
 ## Health Checks
 
-- `GET /livez` — checks that the API process and background worker task are alive (no DB query).
+- `GET /livez` — checks that the API process and the background cleanup task are alive (no DB query). The cleanup task is reported as `worker`.
 - `GET /healthz` — checks the worker **and** runs `SELECT 1` against Postgres (rate-limited to `EDGEMASON_RL_HEALTHZ_PER_MIN` per IP).
 
 When deploying, point auto-restart checks at `/livez` and uptime alerts at `/healthz`. Never auto-restart on `/healthz`, or a database outage will cause a restart loop that kills running jobs.

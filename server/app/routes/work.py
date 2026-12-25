@@ -9,13 +9,13 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.cleanup import ACTIVE_JOB_STATUSES, job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
 from app.optimizer.inputs import build_inputs_pack
-from app.optimizer.job_events import log_job_finished
 from app.optimizer.rank import finalize_if_done
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
@@ -26,7 +26,9 @@ logger = logging.getLogger(__name__)
 MAX_CANDIDATE_RETRIES = 3  # first run + 3 retries = 4 attempts max before skipping
 
 
-async def _recover_dead_candidates(db: AsyncSession, device_id: int, now: datetime) -> None:
+async def _recover_dead_candidates(
+    db: AsyncSession, device_id: int, now: datetime, artifact_dir: Path
+) -> None:
     job_ids = list(
         (
             await db.execute(
@@ -136,7 +138,7 @@ async def _recover_dead_candidates(db: AsyncSession, device_id: int, now: dateti
     for ev_name, msg, fields in events_to_log:
         log_event(logger, logging.WARNING, ev_name, msg, **fields)
     for fin_job, fin_cands in finished_to_log:
-        log_job_finished(fin_job, fin_cands)
+        job_ended(artifact_dir, fin_job, fin_cands)
 
 
 class MeasurementRequest(BaseModel):
@@ -213,7 +215,7 @@ async def fetch_work(
 
     now = datetime.now(UTC)
     device.last_seen_at = now
-    await _recover_dead_candidates(db, device.id, now)
+    await _recover_dead_candidates(db, device.id, now, cfg.artifact_dir)
 
     stmt = (
         select(JobCandidate, Job)
@@ -324,7 +326,9 @@ async def upload_measurement(
     device.last_seen_at = now
 
     # Lock order: job row first, then candidate row.
-    await db.execute(select(Job.id).where(Job.id == job.id).with_for_update())
+    job_status = (
+        await db.execute(select(Job.status).where(Job.id == job.id).with_for_update())
+    ).scalar_one()
 
     cand = (
         await db.execute(
@@ -336,7 +340,9 @@ async def upload_measurement(
     if cand is None:
         raise ProblemError(404, "candidate_not_found", "Candidate not found")
 
-    if cand.status != "running":
+    # Cleanup drops the model of a job that ended long ago; such a result has nothing to keep.
+    cleaned_up = job_status not in ACTIVE_JOB_STATUSES and cand.artifact_path is None
+    if cand.status != "running" or cleaned_up:
         raise ProblemError(409, "stale_measurement", "Candidate is not currently running")
 
     if body.status == "completed":
@@ -357,5 +363,5 @@ async def upload_measurement(
 
     await db.commit()
     if became_final:
-        log_job_finished(locked_job, all_cands)
+        job_ended(request.app.state.settings.artifact_dir, locked_job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})

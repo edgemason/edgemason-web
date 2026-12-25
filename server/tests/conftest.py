@@ -82,7 +82,7 @@ async def app_instance(tmp_path: Path):
         clerk_publishable_key=base_settings.clerk_publishable_key or "test_publishable_placeholder",
         clerk_frontend_api=base_settings.clerk_frontend_api or "https://example.clerk.accounts.dev",
     )
-    app = create_app(settings, start_worker=False)
+    app = create_app(settings, start_cleanup=False)
     engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
     app.state.settings = settings
     app.state.engine = engine
