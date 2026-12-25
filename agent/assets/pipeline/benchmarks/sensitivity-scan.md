@@ -1,5 +1,11 @@
 # Layer Sensitivity Scan Benchmark
 
+These numbers were measured when the scan ran on the server (`server/app/optimizer/`). The same code is now `edgemason_pipeline`, on the user's computer, and `runner.py` below is its `driver.py`. To run the script again, from `agent/assets/pipeline/`:
+
+```bash
+uv run --group dev --with psutil python scripts/bench_sensitivity.py --model <model.onnx> --samples <samples.npz> --label <name>
+```
+
 ## 1. Method & Data
 
 - **Model:** `mobilenetv2.onnx` (sha256 `1e27303b8ad70eb2580a95f272d96a5c098a1a945ab174d963b29a7b2b2acf69`, 53 quantizable layers: 52 `Conv` + 1 `Gemm`).

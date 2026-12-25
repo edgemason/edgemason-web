@@ -1,6 +1,6 @@
 # EdgeMason
 
-EdgeMason optimizes and benchmarks ONNX image classification models on real edge hardware. You upload an `.onnx` model and a small labelled dataset; the server builds int8-quantized candidate models, ranks layers by quantization sensitivity, checks accuracy, and sends the candidates to your hardware (tested on Raspberry Pi 5), which measures real latency and peak memory. You get the best candidate that fits your latency, memory, and accuracy-drop limits.
+EdgeMason optimizes and benchmarks ONNX image classification models on real edge hardware. You choose an `.onnx` model and a small labelled dataset on your own computer; it builds int8-quantized candidate models, ranks layers by quantization sensitivity and checks accuracy. The server passes the candidates to your hardware (tested on Raspberry Pi 5), which measures real latency and peak memory. Your dataset never leaves your computer. You get the best candidate that fits your latency, memory, and accuracy-drop limits.
 
 ## Demo
 
@@ -10,22 +10,29 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 
 ```text
   Browser ──► Web (Next.js :3000) ──► Server (FastAPI :8000) ◄──► Postgres (:5433)
-                                                ▲
-                                                │ (direct API calls, bypasses :3000)
-                                          Pi Agent (edgemason-agent)
+     │                                          ▲
+     │ edgemason-agent:// link                  │ (direct API calls, bypass :3000)
+     ▼                                          │
+  Your computer (edgemason-agent scan) ─────────┤
+                                  Raspberry Pi (edgemason-agent work)
 ```
 
-> The Pi agent talks directly to the FastAPI server on port `8000`, not through the Next.js proxy on port `3000`, so each device keeps its own client IP for per-IP rate limits.
+- **Your computer** prepares the models and uploads them, with up to 100 prepared test images.
+- **The server** stores results and hands models to the Pi. It runs no model code and needs no ONNX Runtime.
+- **The Pi** measures each model.
+
+> Both agents talk directly to the FastAPI server on port `8000`, not through the Next.js proxy on port `3000`. The proxy limits request bodies to 10 MB, so model uploads would fail there, and each device keeps its own client IP for per-IP rate limits.
 
 ## Repo Layout
 
 - `server/` — FastAPI API, hourly file cleanup, Alembic migrations, and pytest suite
-- `agent/` — Go agent for the Raspberry Pi (`doctor`, `pair`, `report`, `setup`, `work`)
+- `agent/` — Go agent for the Raspberry Pi (`doctor`, `pair`, `report`, `setup`, `work`) and for your computer (`setup-scan`, `scan`), with the install scripts
+- `agent/assets/pipeline/` — the Python scan pipeline, embedded in the agent; its tests and benchmarks
 - `web/` — Next.js web UI with Clerk authentication and API proxy rewrites
 - `contracts/` — JSON Schema (`capability-report.v1.schema.json`) and verdict test cases (`verdict_cases.json`) shared between agent and server
 - `docker-compose.yml` — local PostgreSQL 16 service on host port `5433`
 - `mise.toml` — pinned toolchain (`go`, `python`, `uv`) and project tasks
-- `.github/workflows/ci.yml` — CI workflow for server tests, ARM64 agent tests, and ARM64/ARMv6 cross-builds
+- `.github/workflows/ci.yml` — CI workflow for server, pipeline and agent tests, builds for every platform, and the install test; `agent-release.yml` publishes a release
 
 ## Prerequisites
 
@@ -163,11 +170,51 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 
 > **Warning — Pair before setup:** `edgemason-agent work` requires the saved configuration in `~/.config/edgemason/config.json`. Always run `edgemason-agent pair` before `edgemason-agent setup`.
 
+## Prepare Your Computer (once)
+
+The computer that prepares your models needs `edgemason-agent`. Supported: Windows x64, macOS 14 or newer on Apple Silicon, and Linux x64 or arm64 with glibc 2.28 or newer. Intel Macs are not supported. No administrator rights are needed.
+
+The **Start a job** page shows the command with the server address filled in (`NEXT_PUBLIC_API_ORIGIN`):
+
+- **Windows (PowerShell):**
+  ```powershell
+  & ([scriptblock]::Create((irm https://github.com/edgemason/edgemason-web/releases/download/agent-v0.1.0/install.ps1))) -Server "<server address>"
+  ```
+- **macOS or Linux:**
+  ```bash
+  curl -fsSL https://github.com/edgemason/edgemason-web/releases/download/agent-v0.1.0/install.sh | sh -s -- "<server address>"
+  ```
+
+The script checks the download's SHA-256, installs the agent (`~/.local/bin`, or `%LOCALAPPDATA%\EdgeMason` on Windows) and runs `edgemason-agent setup-scan`. That saves the server address, prepares a Python environment (installing `uv` if needed; this downloads ONNX Runtime and can take a few minutes) and registers `edgemason-agent://` links. Run the same command again to upgrade or to change the server.
+
+On Linux, file windows need `zenity`, `matedialog`, `qarma` or `kdialog`.
+
+These commands work only once a release exists. To publish one, push a tag `agent-v<version>` that equals `AgentVersion` (`agent/internal/doctor/facts.go`). Without a release, build and set up by hand:
+
+```bash
+bash agent/scripts/build.sh agent/dist linux-amd64    # or windows-amd64, darwin-arm64, linux-arm64
+agent/dist/edgemason-agent-linux-amd64 setup-scan --server http://localhost:8000
+```
+
+The link then starts the binary from that path, so don't move it afterwards.
+
 ## Run a Job
 
 1. Refresh the web app (`http://localhost:3000`); your paired Pi appears under **Devices**.
-2. Click **Start a job**, select your Pi, upload your `.onnx` model and `.zip` dataset, set your latency (`ms`), memory (`MB`), and accuracy-drop limits, and submit.
-3. The server validates the dataset, runs baseline evaluation + sensitivity scan, quantizes candidates, and dispatches them to the Pi. Once the Pi finishes measuring, the job page shows the winning candidate (or `no_fit` if none met your limits).
+2. Click **Start a job**, select your Pi, choose how the images were prepared, set your latency (`ms`), memory (`MB`) and accuracy-drop limits, and press **Start testing**.
+3. Allow the browser to open EdgeMason. The first time, confirm that the account shown is yours. Then choose your `.onnx` model and your `.zip` dataset.
+4. Your computer checks the files, measures the original model, scans the layers and builds the smaller models. Keep it on and awake. The job page shows the steps.
+5. The Pi measures each model as it arrives. The job page then shows the winner, or `no_fit` if none met your limits.
+
+If nothing opens, press **Open EdgeMason** on the job page. If your computer was shut down or lost its connection for good, press **Start again** there: it continues from the last finished step. A link works for 24 hours and only for its own test. One test is prepared at a time; a second one waits.
+
+To skip the windows, pass the files and the link yourself:
+
+```bash
+edgemason-agent scan --model model.onnx --dataset images.zip --approve-account you@example.com "edgemason-agent://scan?job=...&token=..."
+```
+
+The layer scan uses all CPU cores but one. For a run you start by hand, the `EDGEMASON_SCAN_WORKERS` environment variable changes that.
 
 ### Dataset ZIP Format
 
@@ -178,12 +225,42 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 
 ## What the Server Keeps
 
-- **Kept for good:** every test's details and results, and every model the Pi measured. They stay downloadable from the job page. Storage only grows, by about twice the original model's size per finished test, so watch the disk. `ARTIFACT_DIR` needs a persistent disk.
+- **Never uploaded:** your dataset.
+- **Uploaded:** your original model, up to 4 int8 versions of it, and up to 100 prepared test images (no names or labels, but the pictures are recognisable).
+- **Kept for good:** every test's details and results, and every model the Pi measured. They stay downloadable from the job page.
 - **Test images** (`inputs.npy`): deleted when the test ends, however it ends.
 - **Models that were never measured** (cancelled, failed or skipped): deleted 1 day after the test ends.
-- **Unfinished tests:** closed as `failed` after `EDGEMASON_UNFINISHED_JOB_DAYS` days, which frees the active-job slot.
+- **Unfinished tests:** closed as `failed` after `EDGEMASON_UNFINISHED_JOB_DAYS` days, which frees the active-job slot. Their measured models are kept.
+- **On the Pi:** each model is deleted after its benchmark; the images when the next job starts.
+- **On your computer:** working copies are deleted once the server has confirmed every result, or the test was cancelled or failed. Copies left by an abandoned test are removed at a later launch, once they are 7 days old. Your own files are never deleted.
 
-A cleanup task does this when the server starts and then every hour. Its first run also tidies tests that finished before this existed: it removes their old image copies and unmeasured models, and keeps their results and downloadable models. A folder whose job is not in the database is left alone and logged as `cleanup_failed`.
+A cleanup task does the server part when the server starts and then every hour.
+
+### What the first cleanup deletes
+
+On a server that already has data, the first run:
+
+- deletes `inputs.npy` from every finished test;
+- in the folder of every test that finished more than 1 day ago, keeps **only the model files of measured (`completed`) candidates**. Everything else in it goes: the uploaded `input.onnx`, a leftover `dataset.zip`, `_samples_cache`, and unmeasured models;
+- deletes temporary uploads older than `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS`, which includes unused uploads from the old upload form.
+
+Results and downloadable models stay. The migration also marks every test that was still `pending` or `running` as `failed`, because it has to be started again.
+
+> **Warning — one `ARTIFACT_DIR` belongs to one database.** Job folders are named by job ID. If you point a server at a different or reset database, its job IDs can overlap with old folders, and the cleanup or a new upload can **delete or overwrite models** that belong to the old database. A folder whose ID is not in the database at all is left alone and logged as `cleanup_failed`, but an overlapping ID cannot be told apart. Use a new, empty `ARTIFACT_DIR` with a new database.
+
+### Upgrading a development database
+
+If your database has run the unmerged `feat/crash-recovery` branch, first run `uv run alembic downgrade 0009` in `server/` **while still on `feat/crash-recovery`**, then switch branches and run `mise run db:migrate`.
+
+## Known Limits
+
+- "Your computer hasn't responded" can mean off, asleep or offline; the server can't tell which. The message is on the job page only, so if you closed the page you see it when you return.
+- A sleeping computer pauses the scan.
+- Accuracy numbers come from your own computer and are not rechecked. They only affect your own test.
+- The installers and binaries are not signed. Some antivirus programs may warn.
+- Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch disk space on the host.
+- Files are on the server's local disk. A host that wipes its disk on restart loses every saved model, so permanent downloads need a persistent disk or object storage.
+- Windows and macOS support is tested only by CI (build, install, link registration and agent tests), not yet on a real machine; the file windows there have never been opened by hand.
 
 ## Configuration Reference
 
@@ -197,13 +274,12 @@ A cleanup task does this when the server starts and then every hour. Its first r
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://edgemason:edgemason@localhost:5433/edgemason` | PostgreSQL async connection string |
 | `CAPABILITY_SCHEMA_PATH` | *(blank → built-in)* | Path to capability report JSON schema |
-| `ARTIFACT_DIR` | `./artifacts` | Directory for uploads and job artifacts |
+| `ARTIFACT_DIR` | `./artifacts` | Directory for job files (uploaded models and test images) |
 | `WEB_BASE_URL` | `http://localhost:3000` | Web app URL printed as `<WEB_BASE_URL>/pair` by `pair` |
 | `CLERK_SECRET_KEY` | *(empty)* | Clerk backend secret key |
 | `CLERK_PUBLISHABLE_KEY` | *(empty)* | Clerk publishable key |
 | `CLERK_FRONTEND_API` | *(empty)* | Clerk Frontend API URL |
 | `CLERK_AUTHORIZED_PARTIES` | *(blank)* | Comma-separated JWT `azp` allowed origins |
-| `EDGEMASON_SCAN_WORKERS` | *(blank → CPU cores - 1)* | Sensitivity-scan worker processes (`1` = sequential) |
 | `EDGEMASON_RATE_LIMIT_ENABLED` | `true` | Master switch for rate limits and quotas |
 | `EDGEMASON_TRUSTED_PROXIES` | *(blank)* | Comma-separated trusted proxy CIDRs for `X-Forwarded-For` |
 | `EDGEMASON_RL_MAX_KEYS` | `100000` | Max distinct rate-limit keys in memory |
@@ -212,16 +288,13 @@ A cleanup task does this when the server starts and then every hour. Its first r
 | `EDGEMASON_RL_PAIR_FAILED_PER_MIN` | `5` | Failed pairing attempts per user per minute |
 | `EDGEMASON_RL_PAIR_FAILED_GLOBAL_PER_MIN` | `100` | Failed pairing attempts globally per minute |
 | `EDGEMASON_RL_WORK_PER_MIN` | `6` | Work-poll requests per device per minute |
-| `EDGEMASON_RL_UPLOADS_PER_DAY` | `15` | Uploads per user per day per kind |
 | `EDGEMASON_RL_HEALTHZ_PER_MIN` | `60` | `/healthz` requests per IP per minute |
-| `EDGEMASON_QUOTA_UNUSED_UPLOADS` | `2` | Max stored unused uploads per user per kind |
 | `EDGEMASON_QUOTA_ACTIVE_JOBS` | `2` | Max concurrent pending/running jobs per user |
 | `EDGEMASON_QUOTA_JOBS_PER_DAY` | `15` | Max jobs created per user per 24 h |
-| `EDGEMASON_MAX_MODEL_UPLOAD_MB` | `500` | Max `.onnx` model upload size in MiB |
+| `EDGEMASON_MAX_MODEL_UPLOAD_MB` | `500` | Max size in MiB of each model a computer uploads |
 | `EDGEMASON_MAX_INPUTS_UPLOAD_MB` | `500` | Max size in MiB of the prepared test images a computer uploads |
-| `EDGEMASON_MAX_DATASET_UPLOAD_MB` | `2048` | Max `.zip` dataset upload size in MiB |
 | `EDGEMASON_MULTIPART_OVERHEAD_MB` | `1` | Multipart form overhead allowance in MiB |
-| `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS` | `24` | Unused upload retention and stale tmp sweep age (hours) |
+| `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS` | `24` | Age in hours after which a leftover temporary upload is deleted |
 | `EDGEMASON_PAIR_CODE_TTL_S` | `600` | Pairing code lifetime in seconds |
 | `EDGEMASON_PAIR_POLL_INTERVAL_S` | `5` | Recommended Pi poll interval in seconds (minimum `3`) |
 | `EDGEMASON_MAX_REPORT_KB` | `64` | Max device capability report size in KiB |
@@ -243,7 +316,6 @@ A cleanup task does this when the server starts and then every hour. Its first r
 | `NEXT_PUBLIC_CLERK_SIGN_UP_URL` | `/sign-up` | Custom Clerk sign-up route |
 | `NEXT_PUBLIC_API_ORIGIN` | `http://localhost:8000` | Public API address shown in the install commands; users' computers must be able to reach it |
 | `BACKEND_ORIGIN` | `http://localhost:8000` | FastAPI server origin for Next.js API rewrites |
-| `PROXY_MAX_BODY_SIZE` | `2gb` | Max proxied upload body size (must be `>= EDGEMASON_MAX_DATASET_UPLOAD_MB`) |
 
 ## Running Tests
 
@@ -251,9 +323,9 @@ A cleanup task does this when the server starts and then every hour. Its first r
   ```bash
   mise run server:test
   ```
-- **Server optimizer tests:**
+- **Scan pipeline:**
   ```bash
-  mise run optimizer:test
+  mise run pipeline:test
   ```
 - **Agent (Go tests & vet):**
   ```bash
@@ -265,7 +337,7 @@ A cleanup task does this when the server starts and then every hour. Its first r
   cd web && npm run lint && npm run build
   ```
 
-GitHub Actions CI runs the server tests and the agent vet, tests, and `arm64`/`armv6` builds on every push and pull request; `web` lint and build must be run locally.
+GitHub Actions CI runs the server, pipeline and agent tests (the agent ones on Linux, Windows and macOS), builds every platform and tests the install command on every push and pull request; `web` lint and build must be run locally.
 
 ## Health Checks
 
@@ -282,7 +354,10 @@ When deploying, point auto-restart checks at `/livez` and uptime alerts at `/hea
 | Pi cannot connect to the server | Open port `8000` in your laptop firewall, check `<laptop-ip>`, and ensure the Pi targets `:8000` (not `:3000`). |
 | Pairing code expired | Re-run `edgemason-agent pair --server http://<laptop-ip>:8000`; codes expire after `EDGEMASON_PAIR_CODE_TTL_S` seconds. |
 | `edgemason-agent` service keeps restarting | Did you run `pair` before `setup`? Check `journalctl -u edgemason-agent -f`. |
-| Upload rejected as too large (`413`) | Raise `EDGEMASON_MAX_MODEL_UPLOAD_MB` / `EDGEMASON_MAX_DATASET_UPLOAD_MB` in `.env` **and** `PROXY_MAX_BODY_SIZE` in `web/.env.local`. |
+| A model upload is rejected as too large (`413`) | Raise `EDGEMASON_MAX_MODEL_UPLOAD_MB` (or `EDGEMASON_MAX_INPUTS_UPLOAD_MB` for the test images) in `.env`. |
+| **Open EdgeMason** does nothing | Run the install command again on that computer, and allow the browser to open the link. |
+| The agent says the link no longer works | Press **Start again** on the job page. |
+| No file window appears on Linux | Install `zenity` (or `kdialog`). |
 | `429` Too Many Requests | Rate limit or quota hit; see the `EDGEMASON_RL_*` and `EDGEMASON_QUOTA_*` settings in Configuration Reference. |
 
 ## Deploying

@@ -14,7 +14,7 @@ from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler, rate_limited
 from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
-from app.routes import agent, devices, jobs, pairing, reports, uploads, work
+from app.routes import agent, devices, jobs, pairing, reports, work
 from app.schema import load_report_validator
 from app.storage import ensure_artifact_dirs
 
@@ -60,8 +60,6 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
     app.state.settings = cfg
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
-    app.state.upload_inflight = {}
-    app.state.upload_inflight_lock = asyncio.Lock()
     app.state.worker_task = None
     app.state.worker_stopped_logged = False
     health_logger = logging.getLogger("app.health")
@@ -199,7 +197,6 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
     app.include_router(pairing.router)
     app.include_router(reports.router)
     app.include_router(devices.router)
-    app.include_router(uploads.router)
     app.include_router(jobs.router)
     app.include_router(work.router)
     app.include_router(agent.router)

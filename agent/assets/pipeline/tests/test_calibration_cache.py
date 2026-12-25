@@ -9,10 +9,10 @@ import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 import pytest
 
-from app.optimizer.dataset import ListCalibrationDataReader, load_and_validate_dataset
-from app.optimizer.evaluate import measure_accuracy
-from app.optimizer.quantize import build_candidate
-from app.optimizer.sensitivity import (
+from edgemason_pipeline.dataset import ListCalibrationDataReader, load_and_validate_dataset
+from edgemason_pipeline.evaluate import measure_accuracy
+from edgemason_pipeline.quantize import build_candidate
+from edgemason_pipeline.sensitivity import (
     ScanContext,
     get_quantizable_nodes,
     resolve_scan_workers,
@@ -28,7 +28,7 @@ TOY_DATASET = FIXTURES_DIR / "toy_dataset.zip"
 
 @pytest.fixture(scope="module")
 def toy_inputs():
-    prepared = load_and_validate_dataset(TOY_DATASET, TOY_MODEL)
+    prepared = load_and_validate_dataset(TOY_DATASET, TOY_MODEL, "zero_to_one")
     baseline_acc = measure_accuracy(TOY_MODEL, prepared.eval_samples, prepared.input_name)
     return prepared, baseline_acc
 
@@ -55,7 +55,7 @@ def _spy_calibrator(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 def test_t13_cache_gives_identical_quantized_model(toy_inputs, tmp_path: Path) -> None:
-    from app.optimizer.calibration import prepare_calibration_cache
+    from edgemason_pipeline.calibration import prepare_calibration_cache
 
     prepared, _ = toy_inputs
     nodes = get_quantizable_nodes(TOY_MODEL)
@@ -136,7 +136,7 @@ def test_t14_scan_with_cache_matches_old_per_layer_calibration(toy_inputs, tmp_p
 def test_t15_calibration_runs_once_per_scan(
     toy_inputs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.optimizer.calibration import prepare_calibration_cache
+    from edgemason_pipeline.calibration import prepare_calibration_cache
 
     prepared, baseline_acc = toy_inputs
     calls = _spy_calibrator(monkeypatch)
@@ -195,7 +195,7 @@ def test_t16_missing_cache_raises_not_silent_zero(toy_inputs, tmp_path: Path) ->
 
 
 def test_t17_cache_ownership(toy_inputs, tmp_path: Path) -> None:
-    from app.optimizer.calibration import prepare_calibration_cache
+    from edgemason_pipeline.calibration import prepare_calibration_cache
 
     prepared, baseline_acc = toy_inputs
     for w in (1, 2):
@@ -241,7 +241,7 @@ def test_t17_cache_ownership(toy_inputs, tmp_path: Path) -> None:
 def test_t18_build_candidate_reuses_cache(
     toy_inputs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.optimizer.calibration import prepare_calibration_cache
+    from edgemason_pipeline.calibration import prepare_calibration_cache
 
     prepared, baseline_acc = toy_inputs
     ranking = run_sensitivity_scan(
