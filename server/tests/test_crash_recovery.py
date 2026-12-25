@@ -152,10 +152,16 @@ async def test_f2_upload_and_step5_race_finishes_once(
 
     monkeypatch.setattr(runner_mod, "build_candidate", _build_fp32_only)
 
-    # Mark fp32 as running on Pi right before step 5, then race upload_measurement with step 5!
-    step5_entered = asyncio.Event()
-    allow_step5_finish = asyncio.Event()
+    # Mark fp32 as running on Pi right before step 5, then force upload_measurement to hold
+    # the Job FOR UPDATE lock while step 5's finalize_if_done waits on that lock.
+    from app.routes import work as work_mod
+
+    ready_for_race = asyncio.Event()
+    upload_holds_lock = asyncio.Event()
+    step5_calling_finalize = asyncio.Event()
     orig_is_cancelled = runner_mod._is_cancelled
+    orig_runner_finalize = runner_mod.finalize_if_done
+    orig_work_finalize = work_mod.finalize_if_done
 
     fp32_cid_holder: list[int] = []
 
@@ -171,11 +177,23 @@ async def test_f2_upload_and_step5_race_finishes_once(
                 fp32.benchmark_started_at = datetime.now(UTC)
                 await db.commit()
                 fp32_cid_holder.append(fp32.id)
-                step5_entered.set()
-                await allow_step5_finish.wait()
         return res
 
+    async def _work_finalize_holding_lock(db, jid):
+        upload_holds_lock.set()
+        await step5_calling_finalize.wait()
+        await asyncio.sleep(0.05)
+        return await orig_work_finalize(db, jid)
+
+    async def _runner_finalize_waiting_lock(db, jid):
+        ready_for_race.set()
+        await upload_holds_lock.wait()
+        step5_calling_finalize.set()
+        return await orig_runner_finalize(db, jid)
+
     monkeypatch.setattr(runner_mod, "_is_cancelled", _hook_last)
+    monkeypatch.setattr(work_mod, "finalize_if_done", _work_finalize_holding_lock)
+    monkeypatch.setattr(runner_mod, "finalize_if_done", _runner_finalize_waiting_lock)
     capture_json_logs.clear()
 
     runner_task = asyncio.create_task(
@@ -186,10 +204,8 @@ async def test_f2_upload_and_step5_race_finishes_once(
             await_device=True,
         )
     )
-    await step5_entered.wait()
+    await ready_for_race.wait()
 
-    # Release step 5 and fire measurement concurrently
-    allow_step5_finish.set()
     upload_task = asyncio.create_task(
         client.post(
             f"/api/v1/jobs/{job_id}/candidates/{fp32_cid_holder[0]}/measurement",
@@ -838,6 +854,7 @@ async def test_s4_pi_running_and_completed_candidates_unchanged_during_recovery(
     from app.worker import recover_interrupted_jobs
 
     _, _, job_id = await _setup_toy_job(client, "alice_s4_cr")
+    started_at_k1 = datetime.now(UTC)
     async with app_instance.state.session_maker() as db:
         job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
         job.status = "running"
@@ -854,7 +871,7 @@ async def test_s4_pi_running_and_completed_candidates_unchanged_during_recovery(
             recipe="int8_k1",
             status="running",
             artifact_path="/tmp/fake_k1.onnx",
-            benchmark_started_at=datetime.now(UTC),
+            benchmark_started_at=started_at_k1,
         )
         c3 = JobCandidate(
             job_id=job_id,
@@ -872,8 +889,26 @@ async def test_s4_pi_running_and_completed_candidates_unchanged_during_recovery(
         r2 = (await db.execute(select(JobCandidate).where(JobCandidate.id == c2_id))).scalar_one()
         r3 = (await db.execute(select(JobCandidate).where(JobCandidate.id == c3_id))).scalar_one()
         assert r1.status == "completed" and r1.latency_p50_ms == 10.0
-        assert r2.status == "running" and r2.benchmark_started_at is not None
+        assert r2.status == "running" and r2.benchmark_started_at == started_at_k1
         assert r3.status == "pending"
+
+    # Resume the job and verify c1 (completed) and c2 (running on Pi) are still untouched
+    await run_job(
+        job_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+    async with app_instance.state.session_maker() as db:
+        r1_after = (await db.execute(select(JobCandidate).where(JobCandidate.id == c1_id))).scalar_one()
+        r2_after = (await db.execute(select(JobCandidate).where(JobCandidate.id == c2_id))).scalar_one()
+        assert r1_after.status == "completed"
+        assert r1_after.accuracy == 0.95
+        assert r1_after.latency_p50_ms == 10.0
+        assert r1_after.artifact_path == "/tmp/fake_fp32.onnx"
+        assert r2_after.status == "running"
+        assert r2_after.benchmark_started_at == started_at_k1
+        assert r2_after.artifact_path == "/tmp/fake_k1.onnx"
 
 
 @pytest.mark.asyncio
@@ -981,28 +1016,45 @@ async def test_s8_error_escaping_run_job_triggers_worker_recovery_and_finishes(
     client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from app import worker as worker_mod
+    from app.optimizer import runner as runner_mod
 
     _, _, job_id = await _setup_toy_job(client, "alice_s8_cr")
+    async with app_instance.state.session_maker() as db:
+        ds_path = Path((await db.execute(select(Job.dataset_path).where(Job.id == job_id))).scalar_one())
+
     wakeup = asyncio.Event()
     calls = 0
+    ds_survived = False
+    orig_validate = runner_mod.load_and_validate_dataset
+    orig_fail = runner_mod.fail_job_if_active
     orig_run_job = worker_mod.run_job
 
-    async def _fail_first_then_succeed(jid, sm, adir, **kwargs):
-        nonlocal calls
+    def _validate_boom_once(*args, **kwargs):
+        if calls == 1:
+            raise RuntimeError("transient error")
+        return orig_validate(*args, **kwargs)
+
+    async def _fail_save_once(sm, jid, reason, **kwargs):
+        if calls == 1:
+            raise RuntimeError("db save failed")
+        return await orig_fail(sm, jid, reason, **kwargs)
+
+    async def _real_run_job_wrapper(jid, sm, adir, **kwargs):
+        nonlocal calls, ds_survived
         calls += 1
         if calls == 1:
-            async with sm() as db:
-                j = (await db.execute(select(Job).where(Job.id == jid))).scalar_one()
-                j.status = "running"
-                await db.commit()
-            raise RuntimeError("transient db blip")
-        if calls >= 5:
-            raise asyncio.CancelledError()
+            await orig_run_job(jid, sm, adir, await_device=False)
+            return
+        # Before attempt 2 starts (after worker recovery), dataset must still exist!
+        ds_survived = ds_path.exists()
         await orig_run_job(jid, sm, adir, await_device=False)
         wakeup.set()
         raise asyncio.CancelledError()
 
-    monkeypatch.setattr(worker_mod, "run_job", _fail_first_then_succeed)
+    monkeypatch.setattr(runner_mod, "load_and_validate_dataset", _validate_boom_once)
+    monkeypatch.setattr(runner_mod, "fail_job_if_active", _fail_save_once)
+    monkeypatch.setattr(worker_mod, "run_job", _real_run_job_wrapper)
+
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(
             worker_mod.run_worker_loop(
@@ -1010,10 +1062,11 @@ async def test_s8_error_escaping_run_job_triggers_worker_recovery_and_finishes(
                 app_instance.state.settings.artifact_dir,
                 wakeup,
             ),
-            timeout=2.0,
+            timeout=5.0,
         )
 
     assert calls == 2
+    assert ds_survived is True
     detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert detail["status"] == "succeeded"
     async with app_instance.state.session_maker() as db:
@@ -1178,6 +1231,53 @@ def test_a3_busy_with_other_job_including_cancelled_suppresses_offline() -> None
         compute_device_alert(now, job, [waiting], now - timedelta(minutes=10), [other_running])
         is None
     )
+
+
+@pytest.mark.asyncio
+async def test_a3_endpoint_cancelled_other_job_running_on_pi_suppresses_offline(
+    client: AsyncClient, app_instance
+) -> None:
+    from datetime import timedelta
+    from app.models import Device
+
+    device_id, _, job1_id = await _setup_toy_job(client, "alice_a3_ep")
+    await run_job(
+        job1_id,
+        app_instance.state.session_maker,
+        app_instance.state.settings.artifact_dir,
+        await_device=True,
+    )
+
+    now = datetime.now(UTC)
+    async with app_instance.state.session_maker() as db:
+        dev = (await db.execute(select(Device).where(Device.id == device_id))).scalar_one()
+        dev.last_seen_at = now - timedelta(minutes=10)
+        j2 = Job(
+            owner_id=dev.owner_id,
+            device_id=device_id,
+            model_path="/tmp/m.onnx",
+            limit_latency_ms=25,
+            limit_memory_mb=500,
+            limit_accuracy_drop=0.05,
+            status="cancelled",
+            finished_at=now - timedelta(minutes=5),
+        )
+        db.add(j2)
+        await db.flush()
+        db.add(
+            JobCandidate(
+                job_id=j2.id,
+                recipe="fp32",
+                status="running",
+                artifact_path="/tmp/other.onnx",
+                benchmark_started_at=now - timedelta(minutes=10),
+            )
+        )
+        await db.commit()
+
+    resp = await client.get(f"/api/v1/jobs/{job1_id}")
+    assert resp.status_code == 200
+    assert resp.json()["device_alert"] is None
 
 
 def test_a4_other_benchmark_over_20m_shows_device_offline() -> None:
