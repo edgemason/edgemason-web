@@ -3,6 +3,7 @@
 Every measured model is kept for good. Only files the user cannot reach are deleted.
 """
 
+import asyncio
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 import logging
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 ACTIVE_JOB_STATUSES = ("pending", "running")
 # A measurement the Pi is still finishing after a cancel needs its model a little longer.
 UNMEASURED_KEPT_FOR = timedelta(days=1)
+CLEANUP_EVERY_S = 3600
 
 
 def _log_deleted(job_id: int, reason: str) -> None:
@@ -161,3 +163,24 @@ async def run_cleanup(
             _log_failed("Could not tidy a job folder", job_id)
 
     sweep_stale_tmp(artifact_dir, max_age_hours=tmp_max_age_hours)
+
+
+async def run_cleanup_loop(
+    session_maker: async_sessionmaker[AsyncSession],
+    artifact_dir: Path,
+    *,
+    unfinished_job_days: int = 7,
+    tmp_max_age_hours: int = 24,
+) -> None:
+    """The server's background task: a pass at startup, then one every hour."""
+    while True:
+        try:
+            await run_cleanup(
+                session_maker,
+                artifact_dir,
+                unfinished_job_days=unfinished_job_days,
+                tmp_max_age_hours=tmp_max_age_hours,
+            )
+        except Exception:
+            _log_failed("Cleanup pass failed")
+        await asyncio.sleep(CLEANUP_EVERY_S)

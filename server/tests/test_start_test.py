@@ -61,7 +61,7 @@ async def test_a_running_server_leaves_a_new_job_waiting_for_the_computer(app_in
 
             detail = (await ac.get(f"/api/v1/jobs/{job_id}")).json()
             assert detail["status"] == "pending"
-            assert (await ac.get("/livez")).json() == {"status": "ok", "worker": "disabled"}
+            assert (await ac.get("/livez")).json() == {"status": "ok", "worker": "ok"}
 
 
 async def scan_token(client: AsyncClient, job_id: int) -> str:

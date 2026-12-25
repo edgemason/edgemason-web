@@ -32,7 +32,7 @@ ALLOWLIST_PATHS = AGENT_PATHS | {
 
 
 def test_every_route_is_allowlisted_or_requires_current_user() -> None:
-    app = create_app(start_worker=False)
+    app = create_app(start_cleanup=False)
     unprotected: list[str] = []
 
     routes = list(api_routes(app))

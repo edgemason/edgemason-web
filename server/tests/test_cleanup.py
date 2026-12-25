@@ -10,7 +10,7 @@ from httpx import ASGITransport, AsyncClient
 import pytest
 from sqlalchemy import update
 
-import app.cleanup
+from app import cleanup
 from app.cleanup import run_cleanup, run_cleanup_loop
 from app.main import create_app
 from app.models import Job, JobCandidate
@@ -360,7 +360,7 @@ async def test_the_cleanup_repeats_every_hour_and_survives_a_failed_pass(
     def _database_down():
         raise RuntimeError("db down")
 
-    monkeypatch.setattr(app.cleanup.asyncio, "sleep", _no_wait)
+    monkeypatch.setattr(cleanup.asyncio, "sleep", _no_wait)
     task = asyncio.create_task(
         run_cleanup_loop(_database_down, app_instance.state.settings.artifact_dir)
     )

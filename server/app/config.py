@@ -71,6 +71,7 @@ class Settings:
     benchmark_silent_after_min: int = 20
     device_offline_after_min: int = 3
     scan_silent_after_min: int = 5
+    unfinished_job_days: int = 7
     log_format: str = "json"
     log_level: str = "INFO"
 
@@ -372,6 +373,9 @@ def get_settings() -> Settings:
         ),
         scan_silent_after_min=_parse_pos_int(
             "EDGEMASON_SCAN_SILENT_AFTER_MIN", os.environ.get("EDGEMASON_SCAN_SILENT_AFTER_MIN"), 5
+        ),
+        unfinished_job_days=_parse_pos_int(
+            "EDGEMASON_UNFINISHED_JOB_DAYS", os.environ.get("EDGEMASON_UNFINISHED_JOB_DAYS"), 7
         ),
         log_format=_parse_choice(
             "EDGEMASON_LOG_FORMAT", os.environ.get("EDGEMASON_LOG_FORMAT"), ("json", "text"), "json"
