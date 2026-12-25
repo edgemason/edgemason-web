@@ -338,7 +338,8 @@ async def upload_measurement(
     if cand is None:
         raise ProblemError(404, "candidate_not_found", "Candidate not found")
 
-    if cand.status != "running":
+    # Cleanup drops the model of a job that ended long ago; such a result has nothing to keep.
+    if cand.status != "running" or cand.artifact_path is None:
         raise ProblemError(409, "stale_measurement", "Candidate is not currently running")
 
     if body.status == "completed":

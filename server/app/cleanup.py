@@ -4,14 +4,23 @@ Every measured model is kept for good. Only files the user cannot reach are dele
 """
 
 from collections.abc import Iterable
+from datetime import UTC, datetime, timedelta
 import logging
 from pathlib import Path
+import shutil
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.logs import log_event
 from app.models import Job, JobCandidate
 from app.optimizer.job_events import log_job_finished
 
 logger = logging.getLogger(__name__)
+
+ACTIVE_JOB_STATUSES = ("pending", "running")
+# A measurement the Pi is still finishing after a cancel needs its model a little longer.
+UNMEASURED_KEPT_FOR = timedelta(days=1)
 
 
 def _log_deleted(job_id: int, reason: str) -> None:
@@ -38,3 +47,66 @@ def job_ended(artifact_dir: Path, job: Job, candidates: Iterable[JobCandidate]) 
         _delete_inputs(artifact_dir, job.id)
     except OSError:  # the answer to the request still stands; the hourly cleanup tries again
         _log_failed("Could not delete the test images", job.id)
+
+
+async def _delete_unmeasured(
+    session_maker: async_sessionmaker[AsyncSession], job_dir: Path, job_id: int
+) -> None:
+    """Leave only the models of completed candidates in a finished job's folder."""
+    async with session_maker() as db:
+        # Job row first, as everywhere: a measurement cannot complete a candidate meanwhile.
+        await db.execute(select(Job.id).where(Job.id == job_id).with_for_update())
+        candidates = (
+            await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+        ).scalars().all()
+        keep: set[str] = set()
+        for cand in candidates:
+            if cand.status != "completed":
+                cand.artifact_path = None
+                continue
+            # By name, not full path: ARTIFACT_DIR may have moved since the path was stored.
+            keep.add(f"{cand.recipe}.onnx")
+            if cand.artifact_path:
+                keep.add(Path(cand.artifact_path).name)
+        # Committed first: a crash from here on leaves a stray file, never a path to nothing.
+        await db.commit()
+
+    leftovers = [entry for entry in job_dir.iterdir() if entry.name not in keep]
+    for entry in leftovers:
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(entry)
+        else:
+            entry.unlink()
+    if leftovers:
+        _log_deleted(job_id, "unmeasured")
+
+
+async def _tidy_job_folder(
+    session_maker: async_sessionmaker[AsyncSession], artifact_dir: Path, job_id: int
+) -> None:
+    async with session_maker() as db:
+        row = (await db.execute(select(Job.status, Job.finished_at).where(Job.id == job_id))).first()
+    if row is None:
+        # Perhaps the server points at the wrong database: deleting here could lose everything.
+        _log_failed("Left a folder alone: its job is not in the database", job_id)
+        return
+    status, finished_at = row
+    if status in ACTIVE_JOB_STATUSES:
+        return
+    _delete_inputs(artifact_dir, job_id)
+    if finished_at is not None and finished_at <= datetime.now(UTC) - UNMEASURED_KEPT_FOR:
+        await _delete_unmeasured(session_maker, artifact_dir / str(job_id), job_id)
+
+
+def _job_folder_ids(artifact_dir: Path) -> list[int]:
+    return sorted(
+        int(entry.name)
+        for entry in artifact_dir.iterdir()
+        if entry.name.isdecimal() and entry.name == str(int(entry.name)) and entry.is_dir()
+    )
+
+
+async def run_cleanup(session_maker: async_sessionmaker[AsyncSession], artifact_dir: Path) -> None:
+    """One pass. Works from the folders on disk, so an interrupted pass repairs itself."""
+    for job_id in _job_folder_ids(artifact_dir):
+        await _tidy_job_folder(session_maker, artifact_dir, job_id)

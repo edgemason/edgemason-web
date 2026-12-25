@@ -13,7 +13,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
-from app.cleanup import job_ended
+from app.cleanup import ACTIVE_JOB_STATUSES, job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
@@ -26,7 +26,6 @@ router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
 
 AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
-ACTIVE_JOB_STATUSES = ("pending", "running")
 SCAN_TOKEN_LIFETIME = timedelta(hours=24)
 
 
