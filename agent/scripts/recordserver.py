@@ -6,6 +6,7 @@ Usage: recordserver.py <log file>
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
+import time
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -17,4 +18,7 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-ThreadingHTTPServer(("127.0.0.1", 8000), Handler).serve_forever()
+print(f"recordserver: starting at {time.time():.1f}", file=sys.stderr, flush=True)
+server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
+print(f"recordserver: listening at {time.time():.1f}", file=sys.stderr, flush=True)
+server.serve_forever()

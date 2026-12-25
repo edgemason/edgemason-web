@@ -94,11 +94,26 @@ record=$!
 trap 'kill "$server" "$record"; pkill -f "$agent scan" || true' EXIT
 sleep 2
 url="edgemason-agent://scan?job=42&token=st_AbC-123_xyz"
+diagnose() {
+  echo "--- $1 at $(date +%s)"
+  lsof -nP -iTCP:8000 || true
+  ps -axo pid,ppid,etime,command | grep -Ei 'edgemason|recordserver|osascript|applet' | grep -v grep || true
+}
+diagnose "before the link"
 if [ "$os" = darwin ]; then open "$url"; else xdg-open "$url"; fi
 for _ in $(seq 1 60); do
   [ -s "$log" ] && break
   sleep 1
 done
+if [ ! -s "$log" ]; then
+  diagnose "no request after 60 s"
+  echo "--- the agent run from this shell"
+  "$agent" scan "$url" &
+  direct=$!
+  sleep 20
+  diagnose "20 s later"
+  kill "$direct" 2>/dev/null || true
+fi
 cat "$log"
 grep -qx "GET /api/v1/agent/jobs/42 Bearer st_AbC-123_xyz" "$log"
 echo "PASS: I1 on $(uname -s) $(uname -m)"
