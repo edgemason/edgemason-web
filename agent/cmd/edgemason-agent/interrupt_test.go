@@ -127,10 +127,6 @@ func TestADifferentTestWaitsUntilTheLockIsFree(t *testing.T) {
 	if steps := s.server.progressOf("43", "validating"); steps != 0 {
 		t.Fatalf("the second scan ran beside the first")
 	}
-	s.server.mu.Lock()
-	clear(s.server.done) // job 43 has nothing yet
-	s.server.mu.Unlock()
-
 	holder.kill()
 
 	select {

@@ -41,7 +41,7 @@ type fakeServer struct {
 	status map[string]int // call -> status it is answered with instead of 200
 	delay  map[string]time.Duration
 	tokens []string          // accepted
-	done   map[string]string // recipe -> status of what was delivered, or "inputs"
+	done   map[string]string // job/recipe (or job/inputs) -> what was delivered
 	fails  map[string]int    // call -> how often it is still answered with 502
 	down   bool              // every connection is dropped
 	hook   func(call string) // runs before a call is answered
@@ -123,22 +123,22 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		switch {
 		case call == "PUT inputs":
-			s.done["inputs"] = "uploaded"
+			s.done[job+"/inputs"] = "uploaded"
 		case r.Method == http.MethodPut:
-			s.done[recipe] = "uploaded"
+			s.done[job+"/"+recipe] = "uploaded"
 		case outcome:
-			s.done[recipe] = got.fields["status"]
+			s.done[job+"/"+recipe] = got.fields["status"]
 		}
 		s.mu.Unlock()
 		_, _ = w.Write([]byte(`{"stored":true}`))
 		return
 	}
 	s.mu.Lock()
-	email, inputs := s.email, s.done["inputs"] != ""
+	email, inputs := s.email, s.done[job+"/inputs"] != ""
 	var candidates []map[string]any
 	for _, recipe := range allRecipes {
-		status, uploaded := "pending", s.done[recipe] == "uploaded"
-		if done := s.done[recipe]; done != "" && !uploaded {
+		status, uploaded := "pending", s.done[job+"/"+recipe] == "uploaded"
+		if done := s.done[job+"/"+recipe]; done != "" && !uploaded {
 			status = done
 		}
 		candidates = append(candidates, map[string]any{"recipe": recipe, "status": status, "uploaded": uploaded})

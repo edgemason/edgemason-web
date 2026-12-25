@@ -24,6 +24,7 @@ import (
 
 const (
 	windowTitle = "EdgeMason"
+	startAgain  = "press Start again on the job page to continue"
 	// Copies left by a test that was never finished.
 	abandonedAfter = 7 * 24 * time.Hour
 )
@@ -68,6 +69,7 @@ type scanRun struct {
 	api     *scanAPI
 	job     scanJob
 	stdout  io.Writer
+	name    string // of this test's folder and lock
 }
 
 // tell shows a message. With both files on the command line nobody is expected
@@ -139,6 +141,25 @@ func (r *scanRun) run(ctx context.Context, rawLink string) error {
 			return errJobNotActive
 		}
 		return fmt.Errorf("the EdgeMason server could not be reached: %w", err)
+	}
+	r.name = r.jobName()
+	release, err := tryLock(r.jobLock(r.name))
+	if errors.Is(err, errLockHeld) {
+		// The computer may only have been asleep, and this link has just ended
+		// the token of the scan that is running.
+		if err := r.saveToken(); err != nil {
+			return err
+		}
+		r.tell("This test is already running.")
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Only a token handed over from now on is newer than this one.
+	if err := os.Remove(r.tokenFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	if err := r.approveAccount(); err != nil {
 		return err
@@ -275,24 +296,49 @@ func (r *scanRun) check(ctx context.Context, files chosenFiles) error {
 	return runDriver(ctx, r.deps.driver, append(r.driverArgs(files, dir), "--check-only"), func(driverMessage) {})
 }
 
-func (r *scanRun) jobFolder() (string, error) {
-	jobs := filepath.Join(r.deps.dataDir, "jobs")
-	// Job numbers are only unique on one server.
+// jobName is unique on this computer; job numbers are only unique on one server.
+func (r *scanRun) jobName() string {
 	sum := sha256.Sum256([]byte(r.server))
-	name := fmt.Sprintf("%x-%d", sum[:4], r.link.jobID)
-	removeAbandoned(jobs, name)
-	dir := filepath.Join(jobs, name)
-	return dir, os.MkdirAll(dir, 0o700)
+	return fmt.Sprintf("%x-%d", sum[:4], r.link.jobID)
+}
+
+func (r *scanRun) jobDir() string { return filepath.Join(r.deps.dataDir, "jobs", r.name) }
+
+// Locks live outside the job folders, which are deleted while they are held.
+func (r *scanRun) jobLock(name string) string { return filepath.Join(r.deps.dataDir, "locks", name) }
+
+func (r *scanRun) tokenFile() string { return filepath.Join(r.jobDir(), "token") }
+
+func (r *scanRun) saveToken() error {
+	if err := os.MkdirAll(r.jobDir(), 0o700); err != nil {
+		return err
+	}
+	return writeAtomically(r.tokenFile(), []byte(r.link.token))
+}
+
+// openJobFolder creates this test's folder and clears away abandoned ones.
+func (r *scanRun) openJobFolder() (string, error) {
+	r.removeAbandoned()
+	dir := r.jobDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// A token handed over by a second launch is newer, so it stays.
+	if _, err := os.Stat(r.tokenFile()); errors.Is(err, fs.ErrNotExist) {
+		return dir, r.saveToken()
+	}
+	return dir, nil
 }
 
 // removeAbandoned deletes other job folders in which nothing changed for a week.
-func removeAbandoned(jobs, current string) {
+func (r *scanRun) removeAbandoned() {
+	jobs := filepath.Join(r.deps.dataDir, "jobs")
 	entries, err := os.ReadDir(jobs)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == current {
+		if !entry.IsDir() || entry.Name() == r.name {
 			continue
 		}
 		dir := filepath.Join(jobs, entry.Name())
@@ -305,8 +351,33 @@ func removeAbandoned(jobs, current string) {
 			}
 			return nil
 		})
-		if old {
+		if !old {
+			continue
+		}
+		// A test that has waited for a week is not abandoned.
+		if release, err := tryLock(r.jobLock(entry.Name())); err == nil {
 			_ = os.RemoveAll(dir)
+			release()
+		}
+	}
+}
+
+// takeTurn waits for the one lock that lets a scan use this computer. waiting
+// is called once if another test holds it.
+func (r *scanRun) takeTurn(ctx context.Context, waiting func()) (release func(), err error) {
+	path := filepath.Join(r.deps.dataDir, "scan.lock")
+	for first := true; ; first = false {
+		release, err = tryLock(path)
+		if !errors.Is(err, errLockHeld) {
+			return release, err
+		}
+		if first {
+			waiting()
+		}
+		select {
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		case <-time.After(r.deps.lockPoll):
 		}
 	}
 }
@@ -334,7 +405,7 @@ func startDelivery() *delivery {
 // prepare runs the pipeline, uploads what it builds and checks in until the
 // server has everything.
 func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
-	dir, err := r.jobFolder()
+	dir, err := r.openJobFolder()
 	if err != nil {
 		return err
 	}
@@ -373,6 +444,27 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 		}
 	}()
 	defer func() { stopCheckIn(); checkIns.Wait() }()
+
+	release, err := r.takeTurn(ctx, func() {
+		fmt.Fprintln(r.stdout, "Another test is running on this computer. Waiting for it to finish.")
+		mu.Lock()
+		step = "waiting"
+		mu.Unlock()
+		report()
+	})
+	switch {
+	case errors.Is(err, errJobNotActive):
+		_ = os.RemoveAll(dir)
+		return errJobNotActive
+	case errors.Is(err, errBadToken):
+		return fmt.Errorf("%w; %s", err, startAgain)
+	case err != nil:
+		return err
+	}
+	defer release()
+	mu.Lock()
+	step = "validating"
+	mu.Unlock()
 
 	// What the server still needs; a delivery removes its entry.
 	missing := map[string]bool{}
@@ -440,7 +532,6 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles) error {
 		fmt.Fprintln(r.stdout, "Everything was uploaded. Your Pi does the rest; see the job page.")
 		return os.RemoveAll(dir)
 	}
-	startAgain := "press Start again on the job page to continue"
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, errJobNotActive):
 		_ = os.RemoveAll(dir)
