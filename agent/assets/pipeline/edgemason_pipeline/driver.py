@@ -14,6 +14,7 @@ The last message needs no answer: done (with eval_warnings), stopped, or error
 """
 
 import argparse
+import contextlib
 import json
 import logging
 import os
@@ -175,20 +176,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ram-available-mb", type=float, default=None)
     args = parser.parse_args(argv)
 
-    agent = Agent(_take_over_stdout(args.log_file), sys.stdin)
+    messages = _take_over_stdout(args.log_file)
+    agent = Agent(messages, sys.stdin)
+    # The agent may be gone by now, so a last message that can't be sent is not an error.
     try:
-        warnings = scan(args, agent)
-        agent.tell("done", eval_warnings=warnings)
-    except Stopped:
         try:
-            agent.tell("stopped")
-        except OSError:
-            pass
-    except Exception as exc:
-        logger.exception("Scan failed")
-        agent.tell("error", reason=str(exc))
-        return 1
-    return 0
+            warnings = scan(args, agent)
+        except Stopped:
+            with contextlib.suppress(OSError):
+                agent.tell("stopped")
+        except Exception as exc:
+            logger.exception("Scan failed")
+            with contextlib.suppress(OSError):
+                agent.tell("error", reason=str(exc))
+            return 1
+        else:
+            with contextlib.suppress(OSError):
+                agent.tell("done", eval_warnings=warnings)
+        return 0
+    finally:
+        with contextlib.suppress(OSError):  # flushes what a closed pipe never took
+            messages.close()
 
 
 if __name__ == "__main__":  # worker processes re-import this module
