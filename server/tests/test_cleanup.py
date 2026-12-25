@@ -1,13 +1,15 @@
 """What is deleted and what is kept for good (R1-R4)."""
 
 from datetime import UTC, datetime, timedelta
+import os
+import time
 
 from httpx import AsyncClient
 import pytest
 from sqlalchemy import update
 
 from app.cleanup import run_cleanup
-from app.models import Job
+from app.models import Job, JobCandidate
 from tests.job_seed import auth, measurement
 from tests.test_receive_results import Computer, Pi, detail, start_test
 from tests.test_start_test import create_job, job_payload
@@ -246,3 +248,70 @@ async def test_r3_a_finished_test_is_never_closed_again(client: AsyncClient, app
     await clean(app_instance)
 
     assert (await detail(client, computer))["status"] == "succeeded"
+
+
+@pytest.mark.asyncio
+async def test_r4_a_crash_between_commit_and_delete_is_finished_by_the_next_pass(
+    client: AsyncClient, app_instance
+) -> None:
+    computer, _ = await cancelled_with_one_measured_and_one_unmeasured(client)
+    await age(app_instance, computer.job_id, finished=timedelta(days=2))
+    async with app_instance.state.session_maker() as db:  # as left by a crash after the commit
+        await db.execute(
+            update(JobCandidate)
+            .where(JobCandidate.job_id == computer.job_id, JobCandidate.recipe == "int8_k1")
+            .values(artifact_path=None)
+        )
+        await db.commit()
+
+    await clean(app_instance)
+
+    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+
+
+@pytest.mark.asyncio
+async def test_r4_a_folder_of_an_unknown_job_is_left_alone(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    unknown = app_instance.state.settings.artifact_dir / "999"
+    unknown.mkdir(parents=True)
+    (unknown / "fp32.onnx").write_bytes(b"someone's model")
+    (unknown / "inputs.npy").write_bytes(b"images")
+
+    await clean(app_instance)
+
+    assert job_files(app_instance, 999) == ["fp32.onnx", "inputs.npy"]
+    assert [e["job_id"] for e in capture_json_logs.events("cleanup_failed")] == [999]
+
+
+@pytest.mark.asyncio
+async def test_r4_one_failing_job_does_not_stop_the_others(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    broken, pi = await start_test(client)
+    healthy = await create_job(client, pi.device_id)
+    for job_id in (broken.job_id, healthy):
+        await client.post(f"/api/v1/jobs/{job_id}/cancel")
+    artifact_dir = app_instance.state.settings.artifact_dir
+    (artifact_dir / str(broken.job_id) / "inputs.npy").mkdir(parents=True)  # cannot be unlinked
+    (artifact_dir / str(healthy)).mkdir(parents=True)
+    (artifact_dir / str(healthy) / "inputs.npy").write_bytes(b"images")
+
+    await clean(app_instance)
+
+    assert job_files(app_instance, healthy) == []
+    assert [e["job_id"] for e in capture_json_logs.events("cleanup_failed")] == [broken.job_id]
+
+
+@pytest.mark.asyncio
+async def test_r4_old_temporary_uploads_are_deleted(client: AsyncClient, app_instance) -> None:
+    tmp = app_instance.state.settings.artifact_dir / "tmp"
+    tmp.mkdir(parents=True)
+    for name in ("old.onnx", "new.onnx"):
+        (tmp / name).write_bytes(b"x")
+    two_days_ago = time.time() - 48 * 3600
+    os.utime(tmp / "old.onnx", (two_days_ago, two_days_ago))
+
+    await clean(app_instance)
+
+    assert [p.name for p in tmp.iterdir()] == ["new.onnx"]
