@@ -1,6 +1,7 @@
 """Models, test images, skips and failures arrive from the user's computer (U1-U7)."""
 
 import asyncio
+from dataclasses import replace
 
 from httpx import AsyncClient, Response
 import pytest
@@ -140,3 +141,114 @@ async def test_inputs_can_be_replaced_while_no_model_has_arrived(client: AsyncCl
     await computer.put_model("fp32")
 
     assert await pi.download((await pi.take_work())["inputs_url"]) == b"second"
+
+
+def _files(app) -> list[str]:
+    return sorted(p.name for p in app.state.settings.artifact_dir.rglob("*") if p.is_file())
+
+
+async def _put_model_while(computer: Computer, during) -> Response:
+    """Upload fp32 in two halves, running `during` while the server waits for the second."""
+    whole = computer.client.build_request(
+        "PUT",
+        f"{computer.url}/candidates/fp32",
+        files={"file": ("fp32.onnx", b"m" * 100_000)},
+        data=GOOD,
+        headers=auth(computer.token),
+    )
+    body = whole.read()
+
+    async def _halves():
+        yield body[: len(body) // 2]
+        await during()
+        yield body[len(body) // 2 :]
+
+    return await asyncio.wait_for(
+        computer.client.put(whole.url, content=_halves(), headers=whole.headers), timeout=10
+    )
+
+
+@pytest.mark.asyncio
+async def test_u3_cancel_during_an_upload_leaves_no_file(client: AsyncClient, app_instance) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+
+    async def _cancel() -> None:
+        # Answers only because the upload holds no lock while the file arrives.
+        resp = await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+        assert resp.json()["status"] == "cancelled"
+
+    resp = await _put_model_while(computer, _cancel)
+
+    assert (resp.status_code, resp.json()["error"]) == (409, "job_not_active")
+    assert _files(app_instance) == ["inputs.npy"]
+    job = await detail(client, computer)
+    assert job["status"] == "cancelled"
+    assert all(c["accuracy"] is None for c in job["candidates"])
+
+
+@pytest.mark.asyncio
+async def test_u4_too_large_files_are_refused_and_leave_nothing(client: AsyncClient, app_instance) -> None:
+    computer, _ = await start_test(client)
+    app_instance.state.settings = replace(
+        app_instance.state.settings,
+        max_model_upload_bytes=1000,
+        max_inputs_upload_bytes=1000,
+        multipart_overhead_bytes=4000,
+    )
+
+    for size in (2000, 10_000):  # over the limit once streamed, and over it by its declared length
+        resp = await computer.put_inputs(b"x" * size)
+        assert (resp.status_code, resp.json()["error"]) == (413, "payload_too_large")
+    assert _files(app_instance) == []
+
+    await computer.put_inputs()
+    for size in (2000, 10_000):
+        resp = await computer.put_model("fp32", b"x" * size)
+        assert (resp.status_code, resp.json()["error"]) == (413, "payload_too_large")
+    assert _files(app_instance) == ["inputs.npy"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "numbers",
+    [
+        {"accuracy": "nan"},
+        {"accuracy": "1.5"},
+        {"accuracy": "-0.1"},
+        {"accuracy": "lots"},
+        {"accuracy_top5": "inf"},
+        {"accuracy_drop": "-1.5"},
+        {"accuracy_drop": "1.5"},
+        {"accuracy_drop": "nan"},
+    ],
+)
+async def test_u4_impossible_numbers_are_refused(
+    client: AsyncClient, app_instance, numbers: dict[str, str]
+) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+
+    resp = await computer.put_model("fp32", **numbers)
+
+    assert (resp.status_code, resp.json()["error"]) == (422, "invalid_accuracy")
+    assert _files(app_instance) == ["inputs.npy"]
+
+
+@pytest.mark.asyncio
+async def test_accuracy_top5_is_optional_and_a_model_may_be_better_than_the_original(
+    client: AsyncClient,
+) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+
+    resp = await client.put(
+        f"{computer.url}/candidates/fp32",
+        files={"file": ("fp32.onnx", b"model")},
+        data={"accuracy": "1", "accuracy_drop": "-1"},
+        headers=auth(computer.token),
+    )
+
+    assert resp.status_code == 200, resp.text
+    fp32 = (await detail(client, computer))["candidates"][0]
+    assert (fp32["accuracy"], fp32["accuracy_top5"], fp32["accuracy_drop"]) == (1, None, -1)
