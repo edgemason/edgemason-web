@@ -487,13 +487,15 @@ func TestARefusedTokenWaitsAMomentForTheNewerOne(t *testing.T) {
 
 func TestASecondRefusalStopsAndKeepsTheFiles(t *testing.T) {
 	s := newScanner(t)
+	// Only the upload is refused, so that no check-in beside it can be the one to
+	// stop the scan first.
+	s.server.status["PUT inputs"] = http.StatusUnauthorized
 	var once sync.Once
 	s.server.hook = func(call string) {
 		if call != "PUT inputs" {
 			return
 		}
 		once.Do(func() {
-			s.server.accept("st_someone_else")
 			s.write(filepath.Join(s.data, "jobs", s.jobFolders()[0], "token"), newToken)
 		})
 	}
