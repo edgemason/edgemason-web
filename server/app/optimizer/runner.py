@@ -70,7 +70,7 @@ async def _ensure_candidates(db: AsyncSession, job_id: int) -> dict[str, JobCand
     return {row.recipe: row for row in rows}
 
 
-async def _cleanup_job_dataset(
+async def cleanup_job_dataset(
     session_maker: async_sessionmaker[AsyncSession],
     job_id: int,
 ) -> None:
@@ -85,6 +85,47 @@ async def _cleanup_job_dataset(
             await db.commit()
     if ds_to_unlink is not None:
         safe_unlink(ds_to_unlink)
+
+
+async def fail_job_if_active(
+    session_maker: async_sessionmaker[AsyncSession],
+    job_id: int,
+    failure_reason: str,
+    *,
+    progress_label: str = "failed",
+) -> bool:
+    """Transition a non-final job to 'failed' under a row lock and log job_finished once."""
+    failed_job: Job | None = None
+    cands: list[JobCandidate] = []
+    async with session_maker() as db:
+        job = (
+            await db.execute(
+                select(Job)
+                .where(Job.id == job_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if job is None or job.status in ("cancelled", "succeeded", "no_fit", "failed"):
+            return False
+        job.status = "failed"
+        job.failure_reason = failure_reason
+        job.progress_label = progress_label
+        job.finished_at = datetime.now(UTC)
+        cands = list(
+            (
+                await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+            )
+            .scalars()
+            .all()
+        )
+        await db.commit()
+        failed_job = job
+
+    if failed_job is not None:
+        log_job_finished(failed_job, cands)
+        return True
+    return False
 
 
 async def _handle_cancellation(
@@ -111,7 +152,7 @@ async def _handle_cancellation(
                 cand.failure_reason = "cancelled_by_user"
                 cand.finished_at = now
         await db.commit()
-    await _cleanup_job_dataset(session_maker, job_id)
+    await cleanup_job_dataset(session_maker, job_id)
 
 
 async def run_job(
@@ -122,45 +163,49 @@ async def run_job(
 ) -> None:
     token = job_id_var.set(job_id)
     try:
+        should_clean_cancelled = False
         async with session_maker() as db:
             job = (
                 await db.execute(select(Job).where(Job.id == job_id).with_for_update())
             ).scalar_one_or_none()
-            if job is None or job.status in ("cancelled", "succeeded", "no_fit", "failed"):
+            if job is None or job.status in ("succeeded", "no_fit", "failed"):
                 return
-            model_path = Path(job.model_path)
-            dataset_path = Path(job.dataset_path) if job.dataset_path else None
-            preprocess_mode = job.preprocess_mode
-            existing_sensitivity = job.sensitivity_json
+            if job.status == "cancelled":
+                should_clean_cancelled = True
+            else:
+                model_path = Path(job.model_path)
+                dataset_path = Path(job.dataset_path) if job.dataset_path else None
+                preprocess_mode = job.preprocess_mode
+                existing_sensitivity = job.sensitivity_json
 
-            job.status = "running"
-            job.progress_current = 0
-            job.progress_total = PROGRESS_STAGES_BEFORE_CANDIDATES + len(MENU)
-            job.progress_label = "validating dataset images"
-            await db.commit()
+                job.status = "running"
+                job.progress_current = 0
+                job.progress_total = PROGRESS_STAGES_BEFORE_CANDIDATES + len(MENU)
+                job.progress_label = "validating dataset images"
+                await db.commit()
 
-            cands_by_recipe = await _ensure_candidates(db, job_id)
-            all_built_or_terminal = all(
-                c.artifact_path is not None or c.status in ("completed", "failed", "skipped")
-                for c in cands_by_recipe.values()
-            )
-            ram_available_mb = await _get_device_ram_mb(db, job.device_id)
-            limit_accuracy_drop = job.limit_accuracy_drop
+                cands_by_recipe = await _ensure_candidates(db, job_id)
+                all_built_or_terminal = all(
+                    c.artifact_path is not None or c.status in ("completed", "failed", "skipped")
+                    for c in cands_by_recipe.values()
+                )
+                ram_available_mb = await _get_device_ram_mb(db, job.device_id)
+                limit_accuracy_drop = job.limit_accuracy_drop
+
+        if should_clean_cancelled:
+            await cleanup_job_dataset(session_maker, job_id)
+            return
 
         prepared = None
         if not all_built_or_terminal:
             if dataset_path is None or not dataset_path.exists():
-                async with session_maker() as db:
-                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                    job.status = "failed"
-                    job.failure_reason = "Dataset file missing on disk"
-                    job.finished_at = datetime.now(UTC)
-                    cands = (
-                        await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
-                    ).scalars().all()
-                    await db.commit()
-                    log_job_finished(job, cands)
-                await _cleanup_job_dataset(session_maker, job_id)
+                await fail_job_if_active(
+                    session_maker,
+                    job_id,
+                    "Dataset file missing on disk",
+                    progress_label="failed",
+                )
+                await cleanup_job_dataset(session_maker, job_id)
                 return
 
             # 1. Layer 3 dataset validation
@@ -169,18 +214,13 @@ async def run_job(
                     load_and_validate_dataset, dataset_path, model_path, preprocess_mode
                 )
             except (DatasetCalibrationError, DatasetEvalError) as exc:
-                async with session_maker() as db:
-                    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one()
-                    job.status = "failed"
-                    job.failure_reason = str(exc)
-                    job.progress_label = "dataset validation failed"
-                    job.finished_at = datetime.now(UTC)
-                    cands = (
-                        await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
-                    ).scalars().all()
-                    await db.commit()
-                    log_job_finished(job, cands)
-                await _cleanup_job_dataset(session_maker, job_id)
+                await fail_job_if_active(
+                    session_maker,
+                    job_id,
+                    str(exc),
+                    progress_label="dataset validation failed",
+                )
+                await cleanup_job_dataset(session_maker, job_id)
                 return
 
             if await _is_cancelled(session_maker, job_id):
@@ -398,68 +438,61 @@ async def run_job(
                 safe_unlink(cache_path)
 
         # 5. Terminal status (or wait for device measurement)
+        cancelled_at_step5 = False
         async with session_maker() as db:
             if await_device:
                 job, cands, became_final = await finalize_if_done(db, job_id)
-                if job is None or job.status == "cancelled":
+                if job is None:
                     return
-                if not became_final and job.status == "running":
-                    job.progress_label = "waiting for device measurement"
-                await db.commit()
-                if became_final:
-                    log_job_finished(job, cands)
-                await _cleanup_job_dataset(session_maker, job_id)
-                return
-
-            job = (
-                await db.execute(select(Job).where(Job.id == job_id).with_for_update())
-            ).scalar_one()
-            if job.status == "cancelled":
-                return
-            cands = (
-                await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
-            ).scalars().all()
-
-            completed = [c for c in cands if c.status == "completed"]
-            fitting = [
-                c
-                for c in completed
-                if c.accuracy_drop is not None and c.accuracy_drop <= limit_accuracy_drop
-            ]
-            if fitting:
-                job.status = "succeeded"
-                job.progress_label = "completed"
-                if prepared is not None and prepared.eval_warnings:
-                    job.progress_label = f"completed ({len(prepared.eval_warnings)} eval image(s) skipped)"
-            elif completed or any(c.status == "skipped" for c in cands):
-                job.status = "no_fit"
-                job.progress_label = (
-                    f"no candidate met limit_accuracy_drop ({limit_accuracy_drop:.4f})"
-                )
+                if job.status == "cancelled":
+                    cancelled_at_step5 = True
+                else:
+                    if not became_final and job.status == "running":
+                        if all_built_or_terminal:
+                            job.progress_current = job.progress_total
+                        job.progress_label = "waiting for device measurement"
+                    await db.commit()
+                    if became_final:
+                        log_job_finished(job, cands)
             else:
-                job.status = "failed"
-                job.failure_reason = "All candidates failed"
-                job.progress_label = "failed"
-            job.progress_current = job.progress_total
-            job.finished_at = datetime.now(UTC)
-            await db.commit()
-            log_job_finished(job, cands)
-        await _cleanup_job_dataset(session_maker, job_id)
+                job = (
+                    await db.execute(select(Job).where(Job.id == job_id).with_for_update())
+                ).scalar_one()
+                if job.status == "cancelled":
+                    cancelled_at_step5 = True
+                else:
+                    cands = (
+                        await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
+                    ).scalars().all()
+
+                    completed = [c for c in cands if c.status == "completed"]
+                    fitting = [
+                        c
+                        for c in completed
+                        if c.accuracy_drop is not None and c.accuracy_drop <= limit_accuracy_drop
+                    ]
+                    if fitting:
+                        job.status = "succeeded"
+                        job.progress_label = "completed"
+                        if prepared is not None and prepared.eval_warnings:
+                            job.progress_label = f"completed ({len(prepared.eval_warnings)} eval image(s) skipped)"
+                    elif completed or any(c.status == "skipped" for c in cands):
+                        job.status = "no_fit"
+                        job.progress_label = (
+                            f"no candidate met limit_accuracy_drop ({limit_accuracy_drop:.4f})"
+                        )
+                    else:
+                        job.status = "failed"
+                        job.failure_reason = "All candidates failed"
+                        job.progress_label = "failed"
+                    job.progress_current = job.progress_total
+                    job.finished_at = datetime.now(UTC)
+                    await db.commit()
+                    log_job_finished(job, cands)
+        if cancelled_at_step5 or True:
+            await cleanup_job_dataset(session_maker, job_id)
     except Exception as exc:
-        saved_failed = False
-        async with session_maker() as db:
-            job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
-            if job is not None and job.status not in ("cancelled", "succeeded", "no_fit", "failed"):
-                job.status = "failed"
-                job.failure_reason = str(exc)
-                job.finished_at = datetime.now(UTC)
-                cands = (
-                    await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
-                ).scalars().all()
-                await db.commit()
-                log_job_finished(job, cands)
-                saved_failed = True
-        if saved_failed:
-            await _cleanup_job_dataset(session_maker, job_id)
+        await fail_job_if_active(session_maker, job_id, str(exc))
+        await cleanup_job_dataset(session_maker, job_id)
     finally:
         job_id_var.reset(token)

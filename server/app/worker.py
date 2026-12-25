@@ -1,5 +1,4 @@
 import asyncio
-from datetime import UTC, datetime
 import logging
 from pathlib import Path
 
@@ -10,8 +9,7 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_ex
 
 from app.logs import log_event
 from app.models import Job, JobCandidate
-from app.optimizer.job_events import log_job_finished
-from app.optimizer.runner import _cleanup_job_dataset, run_job
+from app.optimizer.runner import cleanup_job_dataset, fail_job_if_active, run_job
 from app.storage import ensure_artifact_dirs, sweep_stale_tmp
 
 logger = logging.getLogger(__name__)
@@ -55,7 +53,7 @@ async def recover_interrupted_jobs(
 
     for jid in running_ids:
         restarted_log: tuple[int, int, int] | None = None
-        failed_log: tuple[Job, list[JobCandidate]] | None = None
+        hit_restart_limit = False
         async with session_maker() as db:
             job = (
                 await db.execute(select(Job).where(Job.id == jid).with_for_update())
@@ -83,21 +81,7 @@ async def recover_interrupted_jobs(
                 restarted_log = (job.id, job.owner_id, job.restart_count)
                 await db.commit()
             else:
-                job.status = "failed"
-                job.finished_at = datetime.now(UTC)
-                job.progress_label = "failed"
-                job.failure_reason = _RESTART_LIMIT_REASON
-                cands = list(
-                    (
-                        await db.execute(
-                            select(JobCandidate).where(JobCandidate.job_id == job.id)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                failed_log = (job, cands)
-                await db.commit()
+                hit_restart_limit = True
 
         if restarted_log is not None:
             r_jid, r_uid, r_count = restarted_log
@@ -110,13 +94,12 @@ async def recover_interrupted_jobs(
                 user_id=r_uid,
                 restart_count=r_count,
             )
-        elif failed_log is not None:
-            f_job, f_cands = failed_log
-            log_job_finished(f_job, f_cands)
-            await _cleanup_job_dataset(session_maker, f_job.id)
+        elif hit_restart_limit:
+            await fail_job_if_active(session_maker, jid, _RESTART_LIMIT_REASON)
+            await cleanup_job_dataset(session_maker, jid)
 
     for jid in final_ids:
-        await _cleanup_job_dataset(session_maker, jid)
+        await cleanup_job_dataset(session_maker, jid)
 
 
 @retry(

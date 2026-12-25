@@ -83,32 +83,11 @@ async def test_f1_step5_does_not_close_job_while_candidate_running_on_pi(
 
     monkeypatch.setattr(runner_mod, "build_candidate", _build_one_only)
 
-    # Run through step 4; we'll intercept select_winner/step 5 by instead pre-marking fp32 as taken by Pi
-    # after it's built, using a wrapper on runner_mod.gate_candidate.
-    orig_gate = runner_mod.gate_candidate
-    marked_pi_running = False
-
-    def _gate_and_mark(recipe, *args, **kwargs):
-        return orig_gate(recipe, *args, **kwargs)
-
-    # Simpler: run_job with await_device=True once, or hook safe_unlink(cache_path) right before step 5!
-    orig_unlink = runner_mod.safe_unlink
-
-    def _hook_before_step5(path):
-        nonlocal marked_pi_running
-        orig_unlink(path)
-
-    # Actually: set fp32 to running-on-Pi synchronously inside a quick helper? We are in async loop,
-    # so we can hook an async function or run_job on a second pass after marking fp32 running!
-    # Wait: let's use build_candidate to let fp32 build and others fail, then before step 5 runs,
-    # let's pause at _is_cancelled on the last recipe.
     hit_last = asyncio.Event()
-    proceed_last = asyncio.Event()
     orig_is_cancelled = runner_mod._is_cancelled
 
     async def _pause_on_last(sm, jid):
         res = await orig_is_cancelled(sm, jid)
-        # On the last recipe in MENU, fp32 is already built & pending; mark it running on Pi.
         async with sm() as db:
             cands = (
                 await db.execute(select(JobCandidate).where(JobCandidate.job_id == jid))
