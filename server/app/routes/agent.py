@@ -2,24 +2,49 @@
 
 from datetime import UTC, datetime
 import hmac
+import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.errors import ProblemError
+from app.logs import log_event
 from app.models import Device, Job, JobCandidate, Report, User
+from app.optimizer.rank import PROGRESS_STAGES_BEFORE_CANDIDATES, RECIPES
 from app.routes.jobs import ACTIVE_JOB_STATUSES
 from app.security import hash_scan_token
 
 router = APIRouter(prefix="/api/v1/agent/jobs", tags=["agent"])
+logger = logging.getLogger(__name__)
+
+# step -> (progress number, label shown on the job page). "building" depends on the recipe.
+_STEPS = {
+    "waiting": (0, "waiting for another test on your computer"),
+    "validating": (0, "validating dataset images"),
+    "baseline": (1, "measuring baseline fp32 accuracy"),
+    "scanning": (2, "running layer sensitivity scan"),
+    "building": (PROGRESS_STAGES_BEFORE_CANDIDATES, "building and measuring candidates"),
+}
 
 
-async def _resolve_scan_job(request: Request, db: AsyncSession, job_id: int) -> Job:
+class ProgressRequest(BaseModel):
+    step: Literal["waiting", "validating", "baseline", "scanning", "building"]
+    recipe: Literal[tuple(RECIPES)] | None = None
+
+
+async def _resolve_scan_job(
+    request: Request, db: AsyncSession, job_id: int, *, lock: bool = False
+) -> Job:
     """The job this request's token belongs to, refusing anything else. Marks the computer as seen."""
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
-    job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
+    query = select(Job).where(Job.id == job_id)
+    if lock:  # for requests that change the job: a cancel cannot slip in between
+        query = query.with_for_update()
+    job = (await db.execute(query)).scalar_one_or_none()
     # An unknown job is compared too, so it looks exactly like a wrong token.
     stored = (job.scan_token_hash if job is not None else None) or bytes(32)
     matches = hmac.compare_digest(hash_scan_token(token.strip()), stored)
@@ -74,3 +99,26 @@ async def get_scan_job(job_id: int, request: Request, db: AsyncSession = Depends
     }
     await db.commit()
     return response
+
+
+@router.post("/{job_id}/progress")
+async def report_progress(
+    job_id: int,
+    body: ProgressRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Also the computer's check-in: it repeats the current step every minute."""
+    job = await _resolve_scan_job(request, db, job_id, lock=True)
+    first = job.status == "pending"
+    number, label = _STEPS[body.step]
+    if body.step == "building" and body.recipe is not None:
+        number += RECIPES.index(body.recipe)
+        label = f"building and measuring {body.recipe}"
+    job.status = "running"
+    job.progress_current = max(job.progress_current, number)
+    job.progress_label = label
+    await db.commit()
+    if first:
+        log_event(logger, logging.INFO, "scan_started", "Computer started preparing the job", job_id=job.id)
+    return {"id": job.id, "status": job.status}
