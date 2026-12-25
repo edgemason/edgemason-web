@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -144,5 +145,40 @@ func TestADifferentTestWaitsUntilTheLockIsFree(t *testing.T) {
 	}
 	if len(calls) != 6 || !slices.Contains(calls, "PUT candidates/int8_full") {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// G5: a job cancelled during a long scan stops the pipeline and its workers.
+func TestCancelDuringTheScanStopsEveryProcess(t *testing.T) {
+	s := newScanner(t)
+	s.checkIn = 20 * time.Millisecond
+	s.driver.Forever = true
+	s.driver.Workers = filepath.Join(t.TempDir(), "worker.log")
+	size := func() int64 {
+		info, err := os.Stat(s.driver.Workers)
+		if err != nil {
+			return 0
+		}
+		return info.Size()
+	}
+	// Cancelled once the worker is at work.
+	s.server.hook = func(call string) {
+		if call == "POST progress" && size() > 0 {
+			s.server.mu.Lock()
+			s.server.status[call] = http.StatusConflict
+			s.server.mu.Unlock()
+		}
+	}
+
+	code, out := s.approved()
+
+	if code != 1 || !strings.Contains(out, "cancelled") || len(s.jobFolders()) != 0 {
+		t.Fatalf("exit %d, folders %v: %s", code, s.jobFolders(), out)
+	}
+	time.Sleep(300 * time.Millisecond)
+	before := size()
+	time.Sleep(300 * time.Millisecond)
+	if now := size(); now != before {
+		t.Fatal("a worker of the pipeline is still running")
 	}
 }
