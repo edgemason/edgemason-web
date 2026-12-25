@@ -45,7 +45,6 @@ class Settings:
     clerk_publishable_key: str = ""
     clerk_frontend_api: str = ""
     clerk_authorized_parties: list[str] | None = None
-    scan_workers: int | None = None
     rate_limit_enabled: bool = True
     trusted_proxies: tuple[IPv4Network | IPv6Network, ...] = ()
     rl_max_keys: int = 100_000
@@ -54,13 +53,10 @@ class Settings:
     rl_pair_failed_per_min: int = 5
     rl_pair_failed_global_per_min: int = 100
     rl_work_per_min: int = 6
-    rl_uploads_per_day: int = 15
     rl_healthz_per_min: int = 60
-    quota_unused_uploads: int = 2
     quota_active_jobs: int = 2
     quota_jobs_per_day: int = 15
     max_model_upload_bytes: int = 500 * 1024 * 1024
-    max_dataset_upload_bytes: int = 2048 * 1024 * 1024
     max_inputs_upload_bytes: int = 500 * 1024 * 1024
     multipart_overhead_bytes: int = 1 * 1024 * 1024
     healthz_db_timeout_s: float = 2.0
@@ -91,39 +87,6 @@ def _resolve_artifact_dir(raw: str | None) -> Path:
     if not p.is_absolute():
         return (REPO_ROOT / p).resolve()
     return p
-
-
-def _parse_scan_workers(raw: str | None) -> int | None:
-    if raw is None:
-        return None
-    stripped = raw.strip()
-    if not stripped:
-        return None
-    try:
-        val = int(stripped)
-    except ValueError:
-        log_event(
-            logger,
-            logging.WARNING,
-            "config_invalid",
-            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r}; falling back to default",
-            setting="EDGEMASON_SCAN_WORKERS",
-            fallback="default",
-            value=str(raw)[:50],
-        )
-        return None
-    if val < 1:
-        log_event(
-            logger,
-            logging.WARNING,
-            "config_invalid",
-            f"Invalid EDGEMASON_SCAN_WORKERS={raw!r} (< 1); falling back to default",
-            setting="EDGEMASON_SCAN_WORKERS",
-            fallback="default",
-            value=str(raw)[:50],
-        )
-        return None
-    return val
 
 
 def _parse_bool(name: str, raw: str | None, default: bool) -> bool:
@@ -295,7 +258,6 @@ def get_settings() -> Settings:
         clerk_publishable_key=os.environ.get("CLERK_PUBLISHABLE_KEY", "").strip(),
         clerk_frontend_api=os.environ.get("CLERK_FRONTEND_API", "").strip().rstrip("/"),
         clerk_authorized_parties=_parse_csv(os.environ.get("CLERK_AUTHORIZED_PARTIES")),
-        scan_workers=_parse_scan_workers(os.environ.get("EDGEMASON_SCAN_WORKERS")),
         rate_limit_enabled=_parse_bool(
             "EDGEMASON_RATE_LIMIT_ENABLED", os.environ.get("EDGEMASON_RATE_LIMIT_ENABLED"), True
         ),
@@ -316,14 +278,8 @@ def get_settings() -> Settings:
             100,
         ),
         rl_work_per_min=_parse_pos_int("EDGEMASON_RL_WORK_PER_MIN", os.environ.get("EDGEMASON_RL_WORK_PER_MIN"), 6),
-        rl_uploads_per_day=_parse_pos_int(
-            "EDGEMASON_RL_UPLOADS_PER_DAY", os.environ.get("EDGEMASON_RL_UPLOADS_PER_DAY"), 15
-        ),
         rl_healthz_per_min=_parse_pos_int(
             "EDGEMASON_RL_HEALTHZ_PER_MIN", os.environ.get("EDGEMASON_RL_HEALTHZ_PER_MIN"), 60
-        ),
-        quota_unused_uploads=_parse_pos_int(
-            "EDGEMASON_QUOTA_UNUSED_UPLOADS", os.environ.get("EDGEMASON_QUOTA_UNUSED_UPLOADS"), 2
         ),
         quota_active_jobs=_parse_pos_int(
             "EDGEMASON_QUOTA_ACTIVE_JOBS", os.environ.get("EDGEMASON_QUOTA_ACTIVE_JOBS"), 2
@@ -333,11 +289,6 @@ def get_settings() -> Settings:
         ),
         max_model_upload_bytes=_parse_pos_int(
             "EDGEMASON_MAX_MODEL_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_MODEL_UPLOAD_MB"), 500
-        )
-        * 1024
-        * 1024,
-        max_dataset_upload_bytes=_parse_pos_int(
-            "EDGEMASON_MAX_DATASET_UPLOAD_MB", os.environ.get("EDGEMASON_MAX_DATASET_UPLOAD_MB"), 2048
         )
         * 1024
         * 1024,

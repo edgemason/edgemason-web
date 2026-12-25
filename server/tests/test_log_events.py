@@ -4,7 +4,6 @@ import asyncio
 from dataclasses import replace
 import json
 import logging
-from pathlib import Path
 import re
 
 from httpx import AsyncClient
@@ -14,8 +13,6 @@ from sqlalchemy import select
 from app.models import Job
 from tests.conftest import pair_device, set_auth_user
 from tests.job_seed import auth, measurement, seed_job
-
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 
 
 async def _create_toy_job(
@@ -191,15 +188,12 @@ async def test_v11_cancel_logs_once(client: AsyncClient, app_instance, capture_j
 
 @pytest.mark.asyncio
 async def test_v12_existing_events_structured(
-    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import numpy as np
     from starlette.requests import Request
 
     from app.config import get_settings
-    from app.optimizer import sensitivity
     from app.ratelimit.log import log_block
-    from app.worker import run_worker_loop
 
     # 1. config_invalid
     capture_json_logs.clear()
@@ -218,70 +212,6 @@ async def test_v12_existing_events_structured(
     assert rl[0]["key_type"] == "ip"
     assert rl[0]["path"] == "/api/v1/test"
     assert "198.51.100.1" not in json.dumps(rl[0])
-
-    # 3. scan_started, scan_finished, scan_layer_failed
-    capture_json_logs.clear()
-    model_path = FIXTURES_DIR / "toy_cifar.onnx"
-    monkeypatch.setattr(sensitivity, "prepare_calibration_cache", lambda *a, **k: None)
-
-    def _fail_score(*args, **kwargs):
-        raise RuntimeError("bad layer")
-
-    sensitivity.run_sensitivity_scan(
-        model_path,
-        [np.zeros((1, 3, 32, 32), dtype=np.float32)],
-        [(np.zeros((1, 3, 32, 32), dtype=np.float32), 0)],
-        "input",
-        0.9,
-        tmp_path,
-        workers=1,
-        score_fn=_fail_score,
-    )
-    assert len(capture_json_logs.events("scan_started")) >= 1
-    sf = capture_json_logs.events("scan_finished")
-    assert len(sf) == 1
-    assert "duration_s" in sf[0]
-    assert "failed_layers" in sf[0]
-    slf = capture_json_logs.events("scan_layer_failed")
-    assert len(slf) >= 1
-    assert slf[0]["error_type"] == "RuntimeError"
-
-    # 4. upload_replaced
-    app_instance.state.settings = replace(app_instance.state.settings, quota_unused_uploads=1)
-    set_auth_user(app_instance, "alice_v12")
-    capture_json_logs.clear()
-    for _ in range(2):
-        resp = await client.post(
-            "/api/v1/uploads/model",
-            files={
-                "file": (
-                    "toy_cifar.onnx",
-                    model_path.read_bytes(),
-                    "application/octet-stream",
-                )
-            },
-        )
-        assert resp.status_code == 200
-    ur = capture_json_logs.events("upload_replaced")
-    assert len(ur) == 1
-    assert ur[0]["kind"] == "model"
-    assert isinstance(ur[0]["user_id"], int)
-
-    # 5. worker_crash
-    capture_json_logs.clear()
-    calls = 0
-
-    class _CrashingSessionMaker:
-        def __call__(self):
-            nonlocal calls
-            calls += 1
-            if calls == 1:
-                raise RuntimeError("db exploded")
-            raise asyncio.CancelledError()
-
-    with pytest.raises(asyncio.CancelledError):
-        await run_worker_loop(_CrashingSessionMaker(), Path("/tmp"), asyncio.Event())
-    assert len(capture_json_logs.events("worker_crash")) == 1
 
 
 @pytest.mark.asyncio

@@ -44,7 +44,6 @@ def test_s1_defaults_match_original_values(monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.delenv(name, raising=False)
     cfg = get_settings()
     assert cfg.max_model_upload_bytes == 500 * 1024 * 1024
-    assert cfg.max_dataset_upload_bytes == 2048 * 1024 * 1024
     assert cfg.multipart_overhead_bytes == 1 * 1024 * 1024
     assert cfg.healthz_db_timeout_s == 2.0
     assert cfg.pair_code_ttl_s == 600
@@ -54,27 +53,12 @@ def test_s1_defaults_match_original_values(monkeypatch: pytest.MonkeyPatch) -> N
     assert cfg.web_base_url == "http://localhost:3000"
 
 
-@pytest.mark.asyncio
-async def test_s2_max_model_upload_mb_override_enforced_by_gate(
-    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_s2_max_model_upload_mb_and_overhead_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EDGEMASON_MAX_MODEL_UPLOAD_MB", "1")
-    monkeypatch.setenv("EDGEMASON_MULTIPART_OVERHEAD_MB", "1")
+    monkeypatch.setenv("EDGEMASON_MULTIPART_OVERHEAD_MB", "3")
     cfg = get_settings()
     assert cfg.max_model_upload_bytes == 1 * 1024 * 1024
-    app_instance.state.settings = replace(
-        app_instance.state.settings,
-        max_model_upload_bytes=cfg.max_model_upload_bytes,
-        multipart_overhead_bytes=cfg.multipart_overhead_bytes,
-    )
-
-    # Gate checks Content-Length > cap + overhead (2 MiB) before reading body.
-    oversized = b"x" * (2 * 1024 * 1024 + 100)
-    resp = await client.post(
-        "/api/v1/uploads/model",
-        files={"file": ("big.onnx", oversized, "application/octet-stream")},
-    )
-    assert resp.status_code == 413
+    assert cfg.multipart_overhead_bytes == 3 * 1024 * 1024
 
 
 @pytest.mark.asyncio

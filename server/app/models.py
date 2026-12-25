@@ -103,27 +103,6 @@ class Report(Base):
     )
 
 
-class Artifact(Base):
-    __tablename__ = "artifacts"
-    __table_args__ = (
-        CheckConstraint("kind IN ('model', 'dataset')", name="ck_artifacts_kind"),
-        Index("ix_artifacts_owner_id_upload_id", "owner_id", "upload_id"),
-    )
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    upload_id: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
-    owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
-    kind: Mapped[str] = mapped_column(Text, nullable=False)
-    path: Mapped[str] = mapped_column(Text, nullable=False)
-    original_filename: Mapped[str | None] = mapped_column(Text, nullable=True)
-    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
-    )
-
-
 class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
@@ -143,7 +122,6 @@ class Job(Base):
     owner_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=False)
     device_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("devices.id"), nullable=False)
     model_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    dataset_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     limit_latency_ms: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_memory_mb: Mapped[int] = mapped_column(Integer, nullable=False)
     limit_accuracy_drop: Mapped[float] = mapped_column(Float(precision=53), nullable=False)
@@ -152,7 +130,6 @@ class Job(Base):
     progress_current: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     progress_total: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     progress_label: Mapped[str | None] = mapped_column(Text, nullable=True)
-    sensitivity_json: Mapped[dict | list | None] = mapped_column(JSONB, nullable=True)
     scan_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     scan_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -18,7 +18,6 @@ from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, User
-from app.optimizer.dataset import VALID_PREPROCESS_MODES
 from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.security import generate_scan_token, hash_scan_token
 
@@ -27,6 +26,8 @@ logger = logging.getLogger(__name__)
 
 AWAITING_DEVICE_NOTE = "Latency and memory not yet measured; connect your device."
 SCAN_TOKEN_LIFETIME = timedelta(hours=24)
+# How the computer may prepare images. Must match the pipeline's list.
+VALID_PREPROCESS_MODES = ("zero_to_one", "imagenet_meanstd", "symmetric", "caffe", "raw_0_255")
 
 
 class CreateJobRequest(BaseModel):

@@ -15,7 +15,6 @@ from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
-from app.optimizer.inputs import build_inputs_pack
 from app.optimizer.rank import finalize_if_done
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
@@ -239,16 +238,6 @@ async def fetch_work(
     cand.status = "running"
     cand.benchmark_started_at = now
 
-    artifact_dir = request.app.state.settings.artifact_dir
-    inputs_path = artifact_dir / str(job.id) / "inputs.npy"
-    if not inputs_path.exists():
-        has_source = (
-            (job.dataset_path and Path(job.dataset_path).exists())
-            or (artifact_dir / str(job.id) / "_samples_cache" / "eval_tensors.npy").exists()
-        )
-        if has_source:
-            await build_inputs_pack(job.id, db, artifact_dir)
-
     await db.commit()
 
     return JSONResponse(
@@ -302,10 +291,7 @@ async def download_work_inputs(
     artifact_dir = request.app.state.settings.artifact_dir
     inputs_path = artifact_dir / str(job_id) / "inputs.npy"
     if not inputs_path.exists():
-        try:
-            inputs_path = await build_inputs_pack(job_id, db, artifact_dir)
-        except FileNotFoundError as exc:
-            raise ProblemError(404, "inputs_not_found", str(exc)) from exc
+        raise ProblemError(404, "inputs_not_found", "Test images for this job are not on the server")
     return FileResponse(
         path=inputs_path,
         media_type="application/octet-stream",
