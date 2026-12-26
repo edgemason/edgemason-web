@@ -1,4 +1,6 @@
+from collections import deque
 from collections.abc import Iterable, Iterator, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 import io
 from pathlib import Path, PurePosixPath
@@ -27,6 +29,10 @@ class DatasetCalibrationError(Exception):
 
 class DatasetEvalError(Exception):
     pass
+
+
+_BATCH_SIZE = 8  # decoded images held at once while reading through a dataset
+_DECODE_THREADS = 2
 
 
 class DatasetChangedError(Exception):
@@ -71,12 +77,19 @@ class ZipImages(Sequence):
             labels = None if self.labels is None else self.labels[index]
             return replace(self, entries=self.entries[index], labels=labels)
         with self._open() as zf:
-            return self._read(zf, index)
+            tensor = self.settings.decode(zf.read(self.entries[index]))
+        return tensor if self.labels is None else (tensor, self.labels[index])
 
     def __iter__(self) -> Iterator:
-        with self._open() as zf:  # once for all: opening reads the whole file list
-            for index in range(len(self.entries)):
-                yield self._read(zf, index)
+        # A small batch is decoded ahead, beside the model that is running on the one before.
+        with self._open() as zf, ThreadPoolExecutor(_DECODE_THREADS) as pool:
+            ahead: deque = deque()
+            for index, entry in enumerate(self.entries):
+                ahead.append((index, pool.submit(self.settings.decode, zf.read(entry))))
+                if len(ahead) == _BATCH_SIZE:
+                    yield self._item(*ahead.popleft())
+            while ahead:
+                yield self._item(*ahead.popleft())
 
     def check_unchanged(self) -> None:
         """The ZIP is the user's own file and is read for the whole run."""
@@ -93,8 +106,8 @@ class ZipImages(Sequence):
         self.check_unchanged()
         return zipfile.ZipFile(self.dataset_zip, "r")
 
-    def _read(self, zf: zipfile.ZipFile, index: int):
-        tensor = self.settings.decode(zf.read(self.entries[index]))
+    def _item(self, index: int, decoded: Future):
+        tensor = decoded.result()
         return tensor if self.labels is None else (tensor, self.labels[index])
 
 
