@@ -214,7 +214,7 @@ To skip the windows, pass the files and the link yourself:
 edgemason-agent scan --model model.onnx --dataset images.zip --approve-account you@example.com "edgemason-agent://scan?job=...&token=..."
 ```
 
-The layer scan uses all CPU cores but one. For a run you start by hand, the `EDGEMASON_SCAN_WORKERS` environment variable changes that.
+The layer scan uses all CPU cores but one, or fewer when there is not enough free memory for that many. For a run you start by hand, the `EDGEMASON_SCAN_WORKERS` environment variable changes that. Images are read from the dataset ZIP as they are needed, so a dataset of any size fits in memory; leave the file in place and unchanged until the test ends.
 
 ### Dataset ZIP Format
 

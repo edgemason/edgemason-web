@@ -3,12 +3,16 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import concurrent.futures
 from concurrent.futures.process import BrokenProcessPool
+import ctypes
 from dataclasses import dataclass
 import logging
 import multiprocessing
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
+import sys
 import time
 
 import numpy as np
@@ -115,11 +119,64 @@ def _workers_from_env() -> int | None:
     return value
 
 
-def resolve_scan_workers(requested: int | None, n_layers: int) -> int:
+# Left to the rest of the computer when workers are counted.
+_SPARE_BYTES = 512 * 1024 * 1024
+# A worker holds Python with the libraries and several copies of the model. Measured: 160 MB
+# for a 13 MB model and 400 MB for a 97 MB one; these give a margin over that.
+_WORKER_BASE_BYTES = 200 * 1024 * 1024
+_WORKER_BYTES_PER_MODEL_BYTE = 4
+
+
+def parse_vm_stat(report: str) -> int:
+    """Free memory from the output of macOS's vm_stat: pages that can be had without swapping."""
+    page_size = int(re.search(r"page size of (\d+) bytes", report).group(1))
+    pages = re.findall(r"^Pages (?:free|inactive|speculative):\s+(\d+)", report, re.MULTILINE)
+    return page_size * sum(map(int, pages))
+
+
+def available_memory() -> int | None:
+    """Bytes that can be used now without swapping, or None when that cannot be told."""
+    try:
+        if sys.platform == "win32":
+
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (name, ctypes.c_ulonglong)
+                    for name in ("total", "available", "total_page", "available_page",
+                                 "total_virtual", "available_virtual", "available_extended")
+                ]
+
+            status = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
+            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return None
+            return status.available
+        if sys.platform == "darwin":
+            report = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True).stdout
+            return parse_vm_stat(report)
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        logger.warning("Could not read the free memory", exc_info=True)
+    return None
+
+
+def _default_workers(model_bytes: int | None) -> int:
+    """One per CPU but one, and no more than the free memory holds."""
+    workers = max(1, (os.process_cpu_count() or 1) - 1)
+    free = None if model_bytes is None else available_memory()
+    if free is None:
+        return workers
+    per_worker = _WORKER_BASE_BYTES + _WORKER_BYTES_PER_MODEL_BYTE * model_bytes
+    return max(1, min(workers, (free - _SPARE_BYTES) // per_worker))
+
+
+def resolve_scan_workers(requested: int | None, n_layers: int, model_bytes: int | None = None) -> int:
     """Resolve effective worker process count, clamped to [1, max(1, n_layers)]."""
     if requested is None:
         configured = _workers_from_env()
-        val = configured if configured is not None else max(1, (os.process_cpu_count() or 1) - 1)
+        val = configured if configured is not None else _default_workers(model_bytes)
     else:
         val = requested
     if val < 1:
@@ -220,7 +277,7 @@ def run_sensitivity_scan(
     if not nodes:
         return []
 
-    w = resolve_scan_workers(workers, len(nodes))
+    w = resolve_scan_workers(workers, len(nodes), model_path.stat().st_size)
     fn = score_fn or score_layer
     cpu_count = os.process_cpu_count() or 1
     all_names = [name for name, _ in nodes]
