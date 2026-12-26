@@ -21,6 +21,7 @@ type desktop struct {
 	root    string
 	home    string
 	browser string // stands in for the web browser, the fallback of xdg-open
+	name    string // XDG_CURRENT_DESKTOP
 }
 
 func newDesktop(t *testing.T, homeName string) *desktop {
@@ -34,7 +35,8 @@ func newDesktop(t *testing.T, homeName string) *desktop {
 		}
 	}
 	root := t.TempDir()
-	d := &desktop{t: t, root: root, home: filepath.Join(root, homeName)}
+	// Without a desktop, xdg-open reads the desktop entry itself.
+	d := &desktop{t: t, root: root, home: filepath.Join(root, homeName), name: "X-Generic"}
 	d.browser = d.program(filepath.Join(root, "browser"))
 	for name, value := range map[string]string{
 		"HOME":            d.home,
@@ -67,9 +69,9 @@ func (d *desktop) run(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Env = []string{
 		"PATH=/usr/bin:/bin",
-		// Without a desktop, xdg-open reads the desktop entry itself. It only
-		// does so with a display, so this names one that does not exist.
-		"XDG_CURRENT_DESKTOP=X-Generic",
+		"XDG_CURRENT_DESKTOP=" + d.name,
+		// xdg-open only reads an entry with a display, so this names one that
+		// does not exist.
 		"WAYLAND_DISPLAY=edgemason-test-none",
 		"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(d.root, "no-bus"),
 		"GIO_USE_VFS=local",
@@ -101,17 +103,28 @@ func (d *desktop) register(exe string) {
 // exe got it, and the web browser did not.
 func (d *desktop) expectLaunch(exe string, opener ...string) {
 	d.t.Helper()
+	d.expectLink(exe, testLink, opener...)
+}
+
+func (d *desktop) expectLink(exe, link string, opener ...string) {
+	d.t.Helper()
 	if opener[0] == "xdg-open" && strings.Contains(d.home, " ") && xdgOpenSplitsHomeFolders() {
 		d.t.Log("not opened with xdg-open: 1.1 cannot find an entry under a home folder with a space")
 		return
 	}
 	_ = os.Remove(exe + ".args")
-	if err := d.run(opener[0], append(opener[1:], testLink)...); err != nil {
+	if err := d.run(opener[0], append(opener[1:], link)...); err != nil {
 		d.t.Fatal(err)
 	}
 	if _, err := os.Stat(d.browser + ".args"); !errors.Is(err, fs.ErrNotExist) {
 		d.t.Fatal("the link went to the web browser")
 	}
+	d.expectArgs(exe, link)
+}
+
+// expectArgs waits until the program at exe has been started as the agent is.
+func (d *desktop) expectArgs(exe, link string) {
+	d.t.Helper()
 	// gio does not wait for the program it starts.
 	var args []byte
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -123,7 +136,7 @@ func (d *desktop) expectLaunch(exe string, opener ...string) {
 			d.t.Fatal("the agent was not started")
 		}
 	}
-	if want := "scan\n" + testLink + "\n"; string(args) != want {
+	if want := "scan\n" + link + "\n"; string(args) != want {
 		d.t.Fatalf("the agent got %q, want %q", args, want)
 	}
 }
@@ -196,6 +209,75 @@ func TestRegisteringAgainReplacesTheEarlierRegistration(t *testing.T) {
 			if _, err := os.Stat(old + ".args"); !errors.Is(err, fs.ErrNotExist) {
 				t.Fatal("the earlier launcher was started")
 			}
+		})
+	}
+}
+
+// What a web page could put in a link must arrive as the one argument it is, so
+// that the agent can refuse it.
+func TestALinkStaysOneArgument(t *testing.T) {
+	const link = "edgemason-agent://scan?job=1&x=a,b^c!d@e+f;g*h$i(j)"
+	for _, install := range installs {
+		for _, opener := range [][]string{{"xdg-open"}, {"gio", "open"}} {
+			t.Run(install.name+"/"+opener[0], func(t *testing.T) {
+				d := newDesktop(t, install.home)
+				exe := d.program(filepath.Join(d.home, install.exe))
+				d.register(exe)
+				d.expectLink(exe, link, opener...)
+			})
+		}
+	}
+}
+
+// KDE runs a line with "$" or "|" in it through a second shell. Setup may run
+// over SSH, where nothing says which desktop will open the link later.
+func TestKDEStartsTheAgentWhereverSetupRan(t *testing.T) {
+	for _, install := range installs {
+		t.Run(install.name, func(t *testing.T) {
+			d := newDesktop(t, install.home)
+			exe := d.program(filepath.Join(d.home, install.exe))
+			config := filepath.Join(d.home, ".config")
+			if err := os.MkdirAll(config, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			list := filepath.Join(config, "kde-mimeapps.list")
+			earlier := "[Added Associations]\ntext/plain=kate.desktop;\n\n" +
+				"[Default Applications]\nx-scheme-handler/edgemason-agent=old.desktop\ntext/html=firefox.desktop\n"
+			if err := os.WriteFile(list, []byte(earlier), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			d.name = ""
+			d.register(exe)
+			d.register(exe)
+
+			got, err := os.ReadFile(list)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "[Added Associations]\ntext/plain=kate.desktop;\n\n" +
+				"[Default Applications]\nx-scheme-handler/edgemason-agent=edgemason-agent-kde.desktop\ntext/html=firefox.desktop\n"
+			if string(got) != want {
+				t.Fatalf("kde-mimeapps.list is\n%s\nwant\n%s", got, want)
+			}
+
+			// What KDE does with the entry: put the quoted link for %u, and
+			// give the whole line to a shell if it needs one.
+			entry, err := os.ReadFile(filepath.Join(d.home, ".local", "share", "applications", "edgemason-agent-kde.desktop"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, line, _ := strings.Cut(string(entry), "\nExec=")
+			line, _, _ = strings.Cut(line, "\n")
+			line = strings.NewReplacer(`\\`, `\`).Replace(line) // the file format's own escapes
+			line = strings.NewReplacer("%u", "'"+testLink+"'", "%%", "%").Replace(line)
+			if err := d.run("sh", "-c", line); err != nil {
+				t.Fatal(err)
+			}
+			d.expectArgs(exe, testLink)
+
+			// gio reads the same list on KDE.
+			d.name = "KDE"
+			d.expectLaunch(exe, "gio", "open")
 		})
 	}
 }

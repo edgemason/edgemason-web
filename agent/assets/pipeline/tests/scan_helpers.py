@@ -50,3 +50,22 @@ def killed_once_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
             marker.touch()
             os.kill(os.getpid(), signal.SIGKILL)  # this worker and no other process
     return fake_score(ctx, index, node_name)
+
+
+def out_of_memory_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
+    if node_name == "conv2":
+        raise MemoryError
+    return fake_score(ctx, index, node_name)
+
+
+def runtime_out_of_memory_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
+    """ONNX Runtime reports a failed allocation with an exception of its own."""
+    if node_name == "conv2":
+        raise RuntimeError("[ONNXRuntimeError] : 1 : FAIL : Failed to allocate memory for requested buffer of size 8")
+    return fake_score(ctx, index, node_name)
+
+
+def cannot_write_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
+    if node_name == "conv2":
+        raise OSError(28, "No space left on device")
+    return fake_score(ctx, index, node_name)
