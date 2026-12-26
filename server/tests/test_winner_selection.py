@@ -1,5 +1,5 @@
 from app.models import Job, JobCandidate
-from app.optimizer.rank import select_winner
+from app.jobs.rank import select_winner
 
 
 def _job(lat: int = 20, mem: int = 500, drop: float = 0.02) -> Job:

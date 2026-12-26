@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
         app.state.report_validator = load_report_validator(cfg.schema_path)
         ensure_artifact_dirs(cfg.artifact_dir)
         # The cleanup has the old optimizer worker's place, also in /livez and /healthz.
-        worker_task = (
+        cleanup_task = (
             asyncio.create_task(
                 run_cleanup_loop(
                     session_maker,
@@ -45,14 +45,14 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
             if start_cleanup
             else None
         )
-        app.state.worker_task = worker_task
+        app.state.cleanup_task = cleanup_task
         try:
             yield
         finally:
-            if worker_task is not None:
-                worker_task.cancel()
+            if cleanup_task is not None:
+                cleanup_task.cancel()
                 try:
-                    await worker_task
+                    await cleanup_task
                 except asyncio.CancelledError:
                     pass
             await engine.dispose()
@@ -60,12 +60,12 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
     app.state.settings = cfg
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
-    app.state.worker_task = None
+    app.state.cleanup_task = None
     app.state.worker_stopped_logged = False
     health_logger = logging.getLogger("app.health")
 
     def _worker_state() -> str:
-        task = getattr(app.state, "worker_task", None)
+        task = getattr(app.state, "cleanup_task", None)
         if task is None:
             return "disabled"
         if not task.done():

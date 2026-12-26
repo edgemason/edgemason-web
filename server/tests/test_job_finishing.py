@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Job, JobCandidate
-from app.optimizer.rank import finalize_if_done
+from app.jobs.rank import finalize_if_done
 from tests.conftest import set_auth_user
 from tests.job_seed import auth, measurement, seed_job
 

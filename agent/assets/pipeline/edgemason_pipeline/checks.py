@@ -1,4 +1,4 @@
-"""The checks the server's upload routes did (spec F10), with the same messages."""
+"""Checks of the chosen files, with the messages the old upload form gave (spec F10)."""
 
 import hashlib
 from pathlib import Path, PurePosixPath

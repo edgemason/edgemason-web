@@ -17,13 +17,13 @@ from app.db import get_db
 from app.errors import ProblemError
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, Report, User
-from app.optimizer.rank import (
+from app.jobs.rank import (
     MENU,
     PREFERENCE_ORDER,
     PROGRESS_STAGES_BEFORE_CANDIDATES,
     finalize_if_done,
 )
-from app.routes.jobs import ACTIVE_JOB_STATUSES, is_scan_complete
+from app.jobs.state import ACTIVE_JOB_STATUSES, is_scan_complete, mark_failed
 from app.security import hash_scan_token
 from app.storage import move_to_job_dir, safe_unlink, stream_upload_to_tmp
 
@@ -313,10 +313,7 @@ async def fail_job(
 ) -> dict:
     """The computer cannot go on, for example because of a corrupt calibration image."""
     job = await _resolve_scan_job(request, db, job_id, lock=True)
-    job.status = "failed"
-    job.failure_reason = body.reason
-    job.progress_label = "failed"
-    job.finished_at = datetime.now(UTC)
+    mark_failed(job, body.reason)
     candidates = await _job_candidates(db, job.id)
     await db.commit()
     job_ended(request.app.state.settings.artifact_dir, job, candidates)

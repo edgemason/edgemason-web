@@ -13,12 +13,14 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser
-from app.cleanup import ACTIVE_JOB_STATUSES, job_ended
+from app.cleanup import job_ended
+from app.config import Settings
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate, User
-from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
+from app.jobs.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
+from app.jobs.state import ACTIVE_JOB_STATUSES, is_scan_complete
 from app.security import generate_scan_token, hash_scan_token
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
@@ -168,13 +170,6 @@ async def create_job(
     return {"job_id": job.id, "status": job.status}
 
 
-def is_scan_complete(candidates: list[JobCandidate]) -> bool:
-    """True once the computer has nothing left to send: every candidate has a file or a result."""
-    return all(
-        c.artifact_path is not None or c.status in ("completed", "failed", "skipped") for c in candidates
-    )
-
-
 @router.post("/{job_id}/scan-token")
 async def create_scan_token(
     job_id: int,
@@ -295,7 +290,7 @@ def compute_scan_state(
     job: Job,
     cands: list[JobCandidate],
     *,
-    silent_after_s: int = 5 * 60,
+    silent_after_s: int = Settings.scan_silent_after_min * 60,
 ) -> dict[str, str | int] | None:
     """Where the computer's part of the job is. The first matching rule wins."""
     if job.status not in ACTIVE_JOB_STATUSES:

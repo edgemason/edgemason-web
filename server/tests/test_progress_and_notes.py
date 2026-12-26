@@ -4,7 +4,7 @@ import pytest
 from app.auth.upsert import upsert_user
 from app.models import Device, Job, JobCandidate
 from tests.conftest import set_auth_user
-from app.optimizer.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES, select_winner
+from app.jobs.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES, select_winner
 from app.routes.jobs import AWAITING_DEVICE_NOTE
 from app.security import hash_device_token
 

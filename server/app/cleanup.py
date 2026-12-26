@@ -14,14 +14,15 @@ import sys
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.config import Settings
+from app.jobs.job_events import log_job_finished
+from app.jobs.state import ACTIVE_JOB_STATUSES, mark_failed
 from app.logs import log_event
 from app.models import Job, JobCandidate
-from app.optimizer.job_events import log_job_finished
 from app.storage import sweep_stale_tmp
 
 logger = logging.getLogger(__name__)
 
-ACTIVE_JOB_STATUSES = ("pending", "running")
 # A measurement the Pi is still finishing after a cancel needs its model a little longer.
 UNMEASURED_KEPT_FOR = timedelta(days=1)
 CLEANUP_EVERY_S = 3600
@@ -121,10 +122,7 @@ async def _close_abandoned(
         job = (await db.execute(select(Job).where(Job.id == job_id).with_for_update())).scalar_one()
         if job.status not in ACTIVE_JOB_STATUSES:  # finished since it was listed
             return
-        job.status = "failed"
-        job.failure_reason = f"This test wasn't finished within {days} days."
-        job.progress_label = "failed"
-        job.finished_at = datetime.now(UTC)
+        mark_failed(job, f"This test wasn't finished within {days} days.")
         candidates = (
             await db.execute(select(JobCandidate).where(JobCandidate.job_id == job_id))
         ).scalars().all()
@@ -136,8 +134,8 @@ async def run_cleanup(
     session_maker: async_sessionmaker[AsyncSession],
     artifact_dir: Path,
     *,
-    unfinished_job_days: int = 7,
-    tmp_max_age_hours: int = 24,
+    unfinished_job_days: int = Settings.unfinished_job_days,
+    tmp_max_age_hours: int = Settings.unused_upload_ttl_hours,
 ) -> None:
     """One pass: close abandoned tests, then tidy the folders of finished ones.
 
@@ -169,8 +167,8 @@ async def run_cleanup_loop(
     session_maker: async_sessionmaker[AsyncSession],
     artifact_dir: Path,
     *,
-    unfinished_job_days: int = 7,
-    tmp_max_age_hours: int = 24,
+    unfinished_job_days: int = Settings.unfinished_job_days,
+    tmp_max_age_hours: int = Settings.unused_upload_ttl_hours,
 ) -> None:
     """The server's background task: a pass at startup, then one every hour."""
     while True:

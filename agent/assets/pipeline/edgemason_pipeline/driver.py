@@ -103,7 +103,7 @@ def _die_with_parent() -> None:
 
 
 def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
-    """The sequence the server's run_job used; returns the eval warnings."""
+    """Checks, baseline and layer scan, then each recipe is built and measured. Returns the eval warnings."""
     work_dir: Path = args.work_dir
     work_dir.mkdir(parents=True, exist_ok=True)
     _remove_leftovers(work_dir)

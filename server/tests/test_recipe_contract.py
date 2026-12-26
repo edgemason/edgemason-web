@@ -1,13 +1,19 @@
 """L4 (spec §5.2): the server's recipe list and preprocessing modes equal the pipeline's.
 
+So does the order of the recipes, which the server uses for build progress. The
+website's copy of the Pi's number of attempts is checked here too.
+
 Both are read from the source, so the test needs neither the pipeline's
 environment nor to know which server module holds the list.
 """
 
 import ast
 from pathlib import Path
+import re
 
 import pytest
+
+from app.routes.work import MAX_CANDIDATE_RETRIES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SERVER_APP = REPO_ROOT / "server" / "app"
@@ -37,3 +43,17 @@ def test_server_and_pipeline_lists_are_equal(name: str) -> None:
     assert len(server) == 1, f"expected one server list, found {server}"
     assert len(pipeline) == 1, f"expected one pipeline list, found {pipeline}"
     assert list(server.values()) == list(pipeline.values())
+
+
+def test_server_prefers_recipes_in_the_order_the_pipeline_builds_them() -> None:
+    server = literal_lists(SERVER_APP, "PREFERENCE_ORDER")
+    pipeline = literal_lists(PIPELINE, "EXECUTION_ORDER")
+
+    assert len(server) == 1 and len(pipeline) == 1, f"found {server} and {pipeline}"
+    assert list(server.values()) == list(pipeline.values())
+
+
+def test_website_names_the_number_of_attempts_the_server_makes() -> None:
+    names = (REPO_ROOT / "web" / "src" / "lib" / "names.ts").read_text(encoding="utf-8")
+
+    assert re.findall(r"stopped responding (\d+) times", names) == [str(MAX_CANDIDATE_RETRIES + 1)]

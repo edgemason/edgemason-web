@@ -9,13 +9,14 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.cleanup import ACTIVE_JOB_STATUSES, job_ended
+from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
 from app.logs import log_event
 from app.models import Device, Job, JobCandidate
 from app.ratelimit import check, device_key
-from app.optimizer.rank import finalize_if_done
+from app.jobs.rank import finalize_if_done
+from app.jobs.state import ACTIVE_JOB_STATUSES
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
 
