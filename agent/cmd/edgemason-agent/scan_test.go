@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,18 +35,20 @@ type received struct {
 
 // fakeServer plays the agent endpoints of one job.
 type fakeServer struct {
-	t      *testing.T
-	url    string
-	mu     sync.Mutex
-	calls  []received
-	email  string
-	status map[string]int // call -> status it is answered with instead of 200
-	delay  map[string]time.Duration
-	tokens []string          // accepted
-	done   map[string]string // job/recipe (or job/inputs) -> what was delivered
-	fails  map[string]int    // call -> how often it is still answered with 502
-	down   bool              // every connection is dropped
-	hook   func(call string) // runs before a call is answered
+	t     *testing.T
+	url   string
+	mu    sync.Mutex
+	calls []received
+	email string
+	// The Pi's name in the job; empty means "kitchen pi".
+	deviceName string
+	status     map[string]int // call -> status it is answered with instead of 200
+	delay      map[string]time.Duration
+	tokens     []string          // accepted
+	done       map[string]string // job/recipe (or job/inputs) -> what was delivered
+	fails      map[string]int    // call -> how often it is still answered with 502
+	down       bool              // every connection is dropped
+	hook       func(call string) // runs before a call is answered
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
@@ -146,7 +149,7 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"account_email": email, "device_name": "kitchen pi", "preprocess_mode": "imagenet_meanstd",
+		"account_email": email, "device_name": cmp.Or(s.deviceName, "kitchen pi"), "preprocess_mode": "imagenet_meanstd",
 		"ram_available_mb": 512.5, "max_model_bytes": 1000, "max_inputs_bytes": 1000,
 		"inputs_uploaded": inputs, "candidates": candidates,
 	})
