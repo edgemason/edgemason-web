@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -100,6 +101,10 @@ func (d *desktop) register(exe string) {
 // exe got it, and the web browser did not.
 func (d *desktop) expectLaunch(exe string, opener ...string) {
 	d.t.Helper()
+	if opener[0] == "xdg-open" && strings.Contains(d.home, " ") && xdgOpenSplitsHomeFolders() {
+		d.t.Log("not opened with xdg-open: 1.1 cannot find an entry under a home folder with a space")
+		return
+	}
 	_ = os.Remove(exe + ".args")
 	if err := d.run(opener[0], append(opener[1:], testLink)...); err != nil {
 		d.t.Fatal(err)
@@ -121,6 +126,14 @@ func (d *desktop) expectLaunch(exe string, opener ...string) {
 	if want := "scan\n" + testLink + "\n"; string(args) != want {
 		d.t.Fatalf("the agent got %q, want %q", args, want)
 	}
+}
+
+// xdg-utils 1.1 (Ubuntu 24.04) splits the folders it searches at spaces, so
+// without a desktop it never reads a user's entry there, whatever is in it.
+// gio and the desktops do.
+func xdgOpenSplitsHomeFolders() bool {
+	out, err := exec.Command("xdg-open", "--version").Output()
+	return err == nil && strings.Contains(string(out), "xdg-open 1.1.")
 }
 
 var installs = []struct {

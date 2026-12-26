@@ -258,6 +258,7 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
 - A sleeping computer pauses the scan.
 - Accuracy numbers come from your own computer and are not rechecked. They only affect your own test.
 - The installers and binaries are not signed. Some antivirus programs may warn.
+- On Linux with xdg-utils 1.1 (Ubuntu 24.04) and no full desktop environment, **Open EdgeMason** does nothing if your home folder has a space in its path.
 - Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch disk space on the host.
 - Files are on the server's local disk. A host that wipes its disk on restart loses every saved model, so permanent downloads need a persistent disk or object storage.
 - Windows and macOS support is tested only by CI (build, install, link registration and agent tests), not yet on a real machine; the file windows there have never been opened by hand.
