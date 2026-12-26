@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -28,7 +27,6 @@ const (
 	startAgain  = "press Start again on the job page to continue"
 	// Copies left by a test that was never finished.
 	abandonedAfter = 7 * 24 * time.Hour
-	uploadRetries  = 5
 )
 
 type scanDeps struct {
@@ -515,13 +513,6 @@ func (r *scanRun) takeTurn(ctx context.Context, waiting func()) (release func(),
 	}
 }
 
-func boolInt(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // removeJobDir deletes a test's folder. Windows keeps the files of a process
 // that was just killed open for a moment, so it tries for a while.
 func removeJobDir(dir string) {
@@ -550,49 +541,6 @@ func (r *scanRun) newerToken(ctx context.Context, old string) string {
 		case <-time.After(r.deps.tokenWait / 20):
 		}
 	}
-}
-
-// retrying makes an upload again after network trouble, waiting longer each time.
-func (r *scanRun) retrying(ctx context.Context, send func() error) error {
-	err := send()
-	for wait, tries := r.deps.retryWait, 0; tries < uploadRetries && worthRetrying(err); wait, tries = 2*wait, tries+1 {
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(wait):
-		}
-		err = send()
-	}
-	return err
-}
-
-// delivery sends results one at a time, beside the pipeline.
-type delivery struct {
-	tasks chan func()
-	wg    sync.WaitGroup
-	mu    sync.Mutex
-	// What the server has not confirmed, for the last pass.
-	unsent []unsent
-	failed error // why the last attempt at one of them failed
-}
-
-type unsent struct {
-	name      string
-	tried     bool // false while held back for the test images
-	send      func() error
-	confirmed func()
-}
-
-func startDelivery() *delivery {
-	d := &delivery{tasks: make(chan func(), 16)}
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
-		for task := range d.tasks {
-			task()
-		}
-	}()
-	return d
 }
 
 // prepare runs the pipeline, uploads what it builds and checks in until the
@@ -695,65 +643,11 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		return errFilesChanged
 	}
 
-	// missing loses an entry once the server has confirmed it.
-	sent := startDelivery()
-	// attempt sends one result; upload makes the request.
-	attempt := func(u unsent, upload func(func() error) error) {
-		if ctx.Err() != nil {
-			return
-		}
-		sent.mu.Lock()
-		early := missing["inputs"] && u.name != "inputs"
-		sent.mu.Unlock()
-		err := errors.New("the test images are not uploaded yet")
-		if !early {
-			u.tried = true
-			err = upload(u.send)
-		}
-		stopOn(err)
-		if err == nil {
-			err = r.state.update(u.confirmed)
-		}
-		sent.mu.Lock()
-		defer sent.mu.Unlock()
-		if err != nil {
-			sent.failed = fmt.Errorf("%s: %w", u.name, err)
-			sent.unsent = append(sent.unsent, u)
-		} else {
-			delete(missing, u.name)
-		}
-	}
-	retried := func(send func() error) error { return r.retrying(ctx, send) }
-	deliver := func(name string, send func() error, confirmed func()) {
-		sent.tasks <- func() {
-			attempt(unsent{name: name, send: send, confirmed: confirmed}, retried)
-		}
-	}
-	queued := r.job.InputsUploaded
-	var inputsTooLarge bool
-	sendInputs := func(path string) {
-		if queued {
-			return
-		}
-		queued = true
-		deliver("inputs", func() error {
-			err := r.api.upload(ctx, "/inputs", path, nil)
-			inputsTooLarge = errors.Is(err, errTooLarge)
-			return err
-		}, func() { r.state.InputsUploaded = true })
-	}
-	sendResult := func(m driverMessage) {
-		// A skipped or failed candidate has no file, so it needs no images first.
-		deliver(m.Recipe, func() error { return r.sendCandidate(ctx, m) }, func() {
-			done := r.state.Candidates[m.Recipe]
-			done.Uploaded = true
-			r.state.Candidates[m.Recipe] = done
-		})
-	}
+	sent := r.startDelivery(ctx, missing, stopOn)
 	// The pipeline writes the images again, so they are only sent once it has.
 	sendSaved := func() {
 		for _, m := range saved {
-			sendResult(m)
+			sent.result(m)
 		}
 		saved = nil
 	}
@@ -782,14 +676,11 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 					r.state.InputsBuilt = r.state.InputsBuilt || m.InputsPath != ""
 				}))
 				if m.InputsPath != "" {
-					sendInputs(m.InputsPath)
+					sent.inputs(m.InputsPath)
 					sendSaved()
 				}
 			case "candidate":
-				sent.mu.Lock()
-				wanted := missing[m.Recipe]
-				sent.mu.Unlock()
-				if !wanted {
+				if !sent.wants(m.Recipe) {
 					return
 				}
 				saveErr = errors.Join(saveErr, r.state.update(func() {
@@ -798,7 +689,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 					}
 					r.state.Candidates[m.Recipe] = savedCandidate{driverMessage: m}
 				}))
-				sendResult(m)
+				sent.result(m)
 			}
 		})
 	} else {
@@ -806,28 +697,11 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		step = "building"
 		mu.Unlock()
 		report()
-		sendInputs(inputs)
+		sent.inputs(inputs)
 		sendSaved()
 	}
-	close(sent.tasks)
-	sent.wg.Wait()
-	// Everything still missing gets one more try, the images first; what was held
-	// back for them gets its first one, with every retry. A pipeline that failed
-	// ends the test instead.
-	if runErr == nil {
-		last := sent.unsent
-		sent.unsent, sent.failed = nil, nil
-		slices.SortStableFunc(last, func(a, b unsent) int {
-			return cmp.Compare(boolInt(a.name != "inputs"), boolInt(b.name != "inputs"))
-		})
-		for _, u := range last {
-			upload := retried
-			if u.tried {
-				upload = func(send func() error) error { return send() }
-			}
-			attempt(u, upload)
-		}
-	}
+	// A pipeline that failed ends the test, so nothing is sent a last time.
+	sent.finish(runErr == nil)
 	stopCheckIn()
 	checkIns.Wait()
 	if saveErr != nil {
@@ -835,7 +709,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}
 
 	// Everything confirmed: a check-in that then found the test finished is fine.
-	if len(missing) == 0 {
+	if sent.complete() {
 		fmt.Fprintln(r.stdout, "Everything was uploaded. Your Pi does the rest; see the job page.")
 		removeJobDir(dir)
 		return nil
@@ -857,7 +731,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	switch {
 	case runErr != nil:
 		reason = runErr.Error()
-	case inputsTooLarge:
+	case sent.inputsTooLarge:
 		reason = "the prepared test images are larger than the server allows"
 	case sent.failed == nil:
 		reason = "the pipeline ended without all results"
@@ -869,20 +743,4 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}
 	removeJobDir(dir)
 	return fmt.Errorf("this test failed: %s", reason)
-}
-
-func (r *scanRun) sendCandidate(ctx context.Context, m driverMessage) error {
-	if m.Status != "built" {
-		return r.api.outcome(ctx, m.Recipe, m.Status, m.Reason)
-	}
-	number := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
-	fields := map[string]string{"accuracy": number(m.Accuracy), "accuracy_drop": number(m.AccuracyDrop)}
-	if m.AccuracyTop5 != nil {
-		fields["accuracy_top5"] = number(*m.AccuracyTop5)
-	}
-	err := r.api.upload(ctx, "/candidates/"+m.Recipe, m.Path, fields)
-	if errors.Is(err, errTooLarge) { // it never will be accepted
-		return r.api.outcome(ctx, m.Recipe, "failed", errTooLarge.Error())
-	}
-	return err
 }

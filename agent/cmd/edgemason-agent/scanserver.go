@@ -57,10 +57,7 @@ func saveScanServer(goos, server string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return writeAtomically(path, append(data, '\n'))
 }
 
 // loadScanServer returns the address setup-scan saved.

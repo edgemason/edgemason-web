@@ -252,13 +252,16 @@ func TestEveryCopyOfTheVersionAgrees(t *testing.T) {
 		"install.sh":              `(?m)^VERSION="([^"]+)"`,
 		"install.ps1":             `(?m)^\$version = '([^']+)'`,
 		"../web/src/lib/agent.ts": `AGENT_VERSION = "([^"]+)"`,
+		"../README.md":            `releases/download/agent-v([^/]+)/`,
 	} {
-		match := regexp.MustCompile(pattern).FindSubmatch(read(t, path))
-		if match == nil {
+		matches := regexp.MustCompile(pattern).FindAllSubmatch(read(t, path), -1)
+		if len(matches) == 0 {
 			t.Fatalf("%s: no version found", path)
 		}
-		if got := string(match[1]); got != doctor.AgentVersion {
-			t.Errorf("%s has version %s, the agent is %s", path, got, doctor.AgentVersion)
+		for _, match := range matches {
+			if got := string(match[1]); got != doctor.AgentVersion {
+				t.Errorf("%s has version %s, the agent is %s", path, got, doctor.AgentVersion)
+			}
 		}
 	}
 }
