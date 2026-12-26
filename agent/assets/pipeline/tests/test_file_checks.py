@@ -60,7 +60,7 @@ def test_dataset_that_is_not_a_zip(tmp_path: Path) -> None:
         pytest.param(
             {**calibration(100), "eval/cats/e0.png": b"ec0", "eval/dogs/e1.png": b"ed1"},
             "Dataset class folders do not match between calibration/ and eval/: "
-            "calibration classes: [cats]; eval classes: [cats,dogs].",
+            "1 missing from calibration/ (dogs); 0 missing from eval/.",
             id="different classes",
         ),
         pytest.param(
@@ -77,6 +77,22 @@ def test_dataset_that_is_not_a_zip(tmp_path: Path) -> None:
 )
 def test_dataset_rules(tmp_path: Path, entries: dict[str, bytes], message: str) -> None:
     assert error_of(tmp_path, dataset=make_zip(tmp_path / "ds.zip", entries)) == message
+
+
+def class_folders(split: str, names: range) -> dict[str, bytes]:
+    return {f"{split}/{name}/a.png": f"{split}_{name}".encode() for name in names}
+
+
+def test_many_missing_classes_are_counted_with_a_few_examples_in_numeric_order(tmp_path: Path) -> None:
+    entries = {**class_folders("calibration", range(1000)), **class_folders("eval", range(993, 2000))}
+
+    reason = error_of(tmp_path, dataset=make_zip(tmp_path / "ds.zip", entries))
+
+    assert reason == (
+        "Dataset class folders do not match between calibration/ and eval/: "
+        "1000 missing from calibration/ (1000, 1001, 1002, 1003, 1004, ...); "
+        "993 missing from eval/ (0, 1, 2, 3, 4, ...)."
+    )
 
 
 def test_check_only_reports_a_problem_without_starting(tmp_path: Path) -> None:
