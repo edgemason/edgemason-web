@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
@@ -119,8 +120,25 @@ func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle
 		return reported
 	case done:
 		return nil
+	case killedBySystem(cmd.ProcessState):
+		return errOutOfMemory
 	}
 	return fmt.Errorf("the pipeline stopped unexpectedly (%v) %s", waitErr, strings.TrimSpace(stderr.String()))
+}
+
+var errOutOfMemory = errors.New("the computer probably ran out of memory, so the system stopped the preparation." +
+	" Close other programs, then start the test again")
+
+// killedBySystem reports a SIGKILL, which Linux and macOS send to take memory
+// back. The agent's own kills follow a cancelled context or the driver's end, so
+// they are not judged here. Windows has no such signal and this is never true
+// there: a program that gets no memory fails by itself, with its own error.
+func killedBySystem(state *os.ProcessState) bool {
+	if state == nil {
+		return false
+	}
+	status, ok := state.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && status.Signal() == syscall.SIGKILL
 }
 
 type driverError struct{ reason string }

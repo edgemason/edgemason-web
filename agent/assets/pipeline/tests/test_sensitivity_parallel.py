@@ -15,6 +15,7 @@ from tests.scan_helpers import (
     crash_in_child_on_conv2,
     crash_once_on_conv2,
     fake_score,
+    killed_once_on_conv2,
     raise_on_conv2,
     report_process,
 )
@@ -157,6 +158,24 @@ def test_t6_broken_pool_retry_succeeds(
         for rec in caplog.records
         if rec.levelno >= logging.WARNING
     )
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGKILL")
+def test_a_worker_killed_by_the_system_does_not_end_the_scan(toy_inputs, tmp_path: Path) -> None:
+    prepared, baseline_acc = toy_inputs
+    res = run_sensitivity_scan(
+        TOY_MODEL,
+        prepared.cal_tensors,
+        prepared.eval_samples,
+        prepared.input_name,
+        baseline_acc,
+        tmp_path,
+        workers=2,
+        score_fn=killed_once_on_conv2,
+    )
+
+    assert (tmp_path / "killed_once.marker").exists()
+    assert {r["node"]: r["sensitivity"] for r in res} == {"conv1": 0.1, "conv2": 0.2, "fc": 0.3}
 
 
 def test_t7_broken_twice_sequential_fallback(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import multiprocessing
 import os
+import signal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -38,4 +39,14 @@ def crash_once_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
 def crash_in_child_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
     if node_name == "conv2" and _in_child():
         os._exit(1)
+    return fake_score(ctx, index, node_name)
+
+
+def killed_once_on_conv2(ctx: ScanContext, index: int, node_name: str) -> float:
+    """The system takes a worker's memory back with SIGKILL, once."""
+    if node_name == "conv2" and _in_child():
+        marker = ctx.work_dir / "killed_once.marker"
+        if not marker.exists():
+            marker.touch()
+            os.kill(os.getpid(), signal.SIGKILL)  # this worker and no other process
     return fake_score(ctx, index, node_name)

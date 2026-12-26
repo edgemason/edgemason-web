@@ -358,6 +358,7 @@ When deploying, point auto-restart checks at `/livez` and uptime alerts at `/hea
 | **Open EdgeMason** does nothing | Run the install command again on that computer, and allow the browser to open the link. |
 | The agent says the link no longer works | Press **Start again** on the job page. |
 | No file window appears on Linux | Install `zenity` (or `kdialog`). |
+| The test failed: the computer probably ran out of memory | The system killed the preparation. Close other programs, then start the test again. Only Linux and macOS can say this: Windows has no such kill, so a lack of memory there shows as the preparation's own error. |
 | `429` Too Many Requests | Rate limit or quota hit; see the `EDGEMASON_RL_*` and `EDGEMASON_QUOTA_*` settings in Configuration Reference. |
 
 ## Deploying
