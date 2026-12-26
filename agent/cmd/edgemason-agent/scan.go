@@ -66,6 +66,9 @@ func defaultScanDeps() (scanDeps, error) {
 
 type chosenFiles struct{ model, dataset string }
 
+// The chosen files changed while the test waited for its turn.
+var errFilesChanged = errors.New("the files of this test changed while it was waiting")
+
 type scanRun struct {
 	deps    scanDeps
 	stderr  io.Writer
@@ -135,6 +138,8 @@ func (r *scanRun) run(ctx context.Context, rawLink string) error {
 	if r.server, err = loadScanServer(r.deps.goos); err != nil {
 		return errors.New("this computer is not set up for EdgeMason; run the install command shown on the website")
 	}
+	r.name = r.jobName()
+	r.removeAbandoned()
 	r.api = &scanAPI{
 		client: r.deps.client,
 		url:    r.server + "/api/v1/agent/jobs/" + strconv.FormatInt(r.link.jobID, 10),
@@ -146,11 +151,15 @@ func (r *scanRun) run(ctx context.Context, rawLink string) error {
 		case errors.Is(err, errBadToken):
 			return errors.New("this link no longer works; press Start again on the job page")
 		case errors.Is(err, errJobNotActive):
+			// A scan of it that is still running clears up after itself.
+			if release, err := tryLock(r.jobLock(r.name)); err == nil {
+				removeJobDir(r.jobDir())
+				release()
+			}
 			return errJobNotActive
 		}
 		return fmt.Errorf("the EdgeMason server could not be reached: %w", err)
 	}
-	r.name = r.jobName()
 	release, err := tryLock(r.jobLock(r.name))
 	if errors.Is(err, errLockHeld) {
 		// The computer may only have been asleep, and this link has just ended
@@ -178,16 +187,22 @@ func (r *scanRun) run(ctx context.Context, rawLink string) error {
 		r.tell("This computer's part of the test is done. Your Pi does the rest; see the job page.")
 		return nil
 	}
-	files, err := r.savedFiles()
-	if err != nil {
-		return err
-	}
-	if r.state == nil {
-		if files, err = r.chooseFiles(ctx); err != nil {
+	for {
+		files, err := r.savedFiles()
+		if err != nil {
 			return err
 		}
+		if r.state == nil {
+			if files, err = r.chooseFiles(ctx); err != nil {
+				return err
+			}
+		}
+		if err = r.prepare(ctx, files, missing); !errors.Is(err, errFilesChanged) {
+			return err
+		}
+		// savedFiles now says what the change means for this test.
+		r.state = nil
 	}
-	return r.prepare(ctx, files, missing)
 }
 
 // missing is what the server still needs. Its answer wins over state.json.
@@ -435,9 +450,8 @@ func (r *scanRun) saveToken() error {
 	return writeAtomically(r.tokenFile(), []byte(r.link.token))
 }
 
-// openJobFolder creates this test's folder and clears away abandoned ones.
+// openJobFolder creates this test's folder.
 func (r *scanRun) openJobFolder() (string, error) {
-	r.removeAbandoned()
 	dir := r.jobDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
@@ -564,6 +578,7 @@ type delivery struct {
 
 type unsent struct {
 	name      string
+	tried     bool // false while held back for the test images
 	send      func() error
 	confirmed func()
 }
@@ -675,6 +690,10 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	_, statErr := os.Stat(inputs)
 	haveInputs := r.state.InputsBuilt && statErr == nil
 	needPipeline := len(build) > 0 || missing["inputs"] && !haveInputs
+	// The wait can have taken hours, and the pipeline reads the files only now.
+	if needPipeline && !(r.state.Model.is(files.model) && r.state.Dataset.is(files.dataset)) {
+		return errFilesChanged
+	}
 
 	// missing loses an entry once the server has confirmed it.
 	sent := startDelivery()
@@ -688,6 +707,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		sent.mu.Unlock()
 		err := errors.New("the test images are not uploaded yet")
 		if !early {
+			u.tried = true
 			err = upload(u.send)
 		}
 		stopOn(err)
@@ -703,11 +723,10 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 			delete(missing, u.name)
 		}
 	}
+	retried := func(send func() error) error { return r.retrying(ctx, send) }
 	deliver := func(name string, send func() error, confirmed func()) {
 		sent.tasks <- func() {
-			attempt(unsent{name, send, confirmed}, func(send func() error) error {
-				return r.retrying(ctx, send)
-			})
+			attempt(unsent{name: name, send: send, confirmed: confirmed}, retried)
 		}
 	}
 	queued := r.job.InputsUploaded
@@ -792,8 +811,9 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}
 	close(sent.tasks)
 	sent.wg.Wait()
-	// Everything still missing gets one more try, the images first. A pipeline
-	// that failed ends the test instead.
+	// Everything still missing gets one more try, the images first; what was held
+	// back for them gets its first one, with every retry. A pipeline that failed
+	// ends the test instead.
 	if runErr == nil {
 		last := sent.unsent
 		sent.unsent, sent.failed = nil, nil
@@ -801,7 +821,11 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 			return cmp.Compare(boolInt(a.name != "inputs"), boolInt(b.name != "inputs"))
 		})
 		for _, u := range last {
-			attempt(u, func(send func() error) error { return send() })
+			upload := retried
+			if u.tried {
+				upload = func(send func() error) error { return send() }
+			}
+			attempt(u, upload)
 		}
 	}
 	stopCheckIn()
@@ -822,6 +846,11 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		return errJobNotActive
 	case cause != nil:
 		return fmt.Errorf("%w; %s", cause, startAgain)
+	}
+	// A pipeline that never ran leaves the test as it was, to be continued.
+	var notStarted *notStartedError
+	if errors.As(runErr, &notStarted) {
+		return fmt.Errorf("%w; then %s", runErr, startAgain)
 	}
 	// The pipeline reported a problem or died, so the test cannot finish.
 	reason := ""

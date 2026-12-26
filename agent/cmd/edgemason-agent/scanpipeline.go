@@ -50,14 +50,21 @@ type driverMessage struct {
 	Reason           string          `json:"reason,omitempty"`
 }
 
+// notStartedError means the pipeline never ran, so it says nothing about the test.
+type notStartedError struct{ err error }
+
+func (e *notStartedError) Error() string { return e.err.Error() }
+func (e *notStartedError) Unwrap() error { return e.err }
+
 // runDriver runs the driver until it ends, calling handle for every message and
 // answering "continue" to those that wait. Cancelling ctx kills it and its
 // workers. The result
-// is nil only after "done"; a problem the driver reported is a driverError.
+// is nil only after "done"; a problem the driver reported is a driverError, and
+// a driver that could not be started gives a notStartedError.
 func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle func(driverMessage)) error {
 	cmd, err := driver(args...)
 	if err != nil {
-		return err
+		return &notStartedError{err}
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -73,7 +80,7 @@ func runDriver(ctx context.Context, driver pipelineDriver, args []string, handle
 	cmd.WaitDelay = 10 * time.Second
 	kill, err := startTree(cmd)
 	if err != nil {
-		return fmt.Errorf("start the pipeline: %w", err)
+		return &notStartedError{fmt.Errorf("start the pipeline: %w; run the install command again", err)}
 	}
 	// Also when the driver ends by itself: a crashed one leaves workers behind.
 	defer kill()
