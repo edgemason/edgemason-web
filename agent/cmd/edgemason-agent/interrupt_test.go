@@ -3,13 +3,17 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -173,7 +177,7 @@ func TestCancelDuringTheScanStopsEveryProcess(t *testing.T) {
 
 	code, out := s.approved()
 
-	if code != 1 || !strings.Contains(out, "cancelled") || len(s.jobFolders()) != 0 {
+	if code != 1 || !strings.Contains(out, "cancelled") || strings.Contains(out, "memory") || len(s.jobFolders()) != 0 {
 		t.Fatalf("exit %d, folders %v: %s", code, s.jobFolders(), out)
 	}
 	time.Sleep(300 * time.Millisecond)
@@ -181,6 +185,86 @@ func TestCancelDuringTheScanStopsEveryProcess(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if now := size(); now != before {
 		t.Fatal("a worker of the pipeline is still running")
+	}
+}
+
+// stoppedFromOutside runs a scan and sends sig to the pipeline process from
+// outside, as the system does when it wants the memory back. It returns what the
+// scan printed and the reason the server was given.
+func (s *scanner) stoppedFromOutside(sig os.Signal) (out, reason string) {
+	s.t.Helper()
+	if runtime.GOOS == "windows" {
+		s.t.Skip("Windows has no signals")
+	}
+	s.driver.Pid = filepath.Join(s.t.TempDir(), "driver.pid")
+	s.dialogs.files = []string{s.model, s.dataset}
+	sent := make(chan error, 1)
+	go func() {
+		for start := time.Now(); time.Since(start) < waitTimeout; time.Sleep(10 * time.Millisecond) {
+			data, err := os.ReadFile(s.driver.Pid)
+			if err != nil {
+				continue
+			}
+			// The fake driver that this scan started, and nothing else.
+			pid, err := strconv.Atoi(string(data))
+			if err == nil {
+				var process *os.Process
+				if process, err = os.FindProcess(pid); err == nil {
+					err = process.Signal(sig)
+				}
+			}
+			sent <- err
+			return
+		}
+		sent <- errors.New("the pipeline did not start")
+	}()
+
+	code, out := s.scan("--approve-account", aliceEmail, testLink)
+
+	if err := <-sent; err != nil {
+		s.t.Fatal(err)
+	}
+	failed := s.server.all(func(c received) bool { return c.call == "POST fail" })
+	if code != 1 || len(failed) != 1 || len(s.jobFolders()) != 0 {
+		s.t.Fatalf("exit %d, calls %v, folders %v: %s", code, s.server.changes(), s.jobFolders(), out)
+	}
+	return out, failed[0].fields["reason"]
+}
+
+func TestAPipelineKilledByTheSystemSaysMemoryRanOut(t *testing.T) {
+	s := newScanner(t)
+
+	_, reason := s.stoppedFromOutside(os.Kill)
+
+	want := "the computer probably ran out of memory, so the system stopped the preparation." +
+		" Close other programs, then start the test again"
+	if reason != want {
+		t.Errorf("the website got %q", reason)
+	}
+	if n := len(s.dialogs.shown); n == 0 || s.dialogs.shown[n-1] != "this test failed: "+want {
+		t.Errorf("windows: %q", s.dialogs.shown)
+	}
+}
+
+func TestAPipelineEndedByAnotherSignalKeepsItsDetail(t *testing.T) {
+	s := newScanner(t)
+
+	_, reason := s.stoppedFromOutside(syscall.SIGTERM)
+
+	if reason != "the pipeline stopped unexpectedly (signal: terminated) " {
+		t.Errorf("reason = %q", reason)
+	}
+}
+
+func TestAPipelineThatCrashesReportsItsExitStatusAndOutput(t *testing.T) {
+	s := newScanner(t)
+	s.driver.Die, s.driver.Stderr = true, "Traceback: boom\n"
+
+	s.approved()
+
+	failed := s.server.all(func(c received) bool { return c.call == "POST fail" })
+	if len(failed) != 1 || failed[0].fields["reason"] != "the pipeline stopped unexpectedly (exit status 3) Traceback: boom" {
+		t.Errorf("sent %v", failed)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,8 @@ type fakeDriver struct {
 	Failed  map[string]string
 	HangAt  string // stop for good before building this recipe
 	Workers string // start a worker process that keeps writing to this file
+	Pid     string // write the driver's process number here, then never finish
+	Stderr  string // printed just before dying
 }
 
 // It can also stand in for a whole agent, so that one can be killed, and for a
@@ -157,7 +160,12 @@ func (f fakeDriver) run(args []string) {
 		say(map[string]any{"type": "error", "reason": f.Error})
 		os.Exit(1)
 	case f.Die:
+		fmt.Fprint(os.Stderr, f.Stderr)
 		os.Exit(3)
+	case f.Pid != "":
+		os.WriteFile(f.Pid+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600)
+		os.Rename(f.Pid+".tmp", f.Pid)
+		hang()
 	case f.Forever:
 		if f.Workers != "" {
 			worker := exec.Command(os.Args[0])
