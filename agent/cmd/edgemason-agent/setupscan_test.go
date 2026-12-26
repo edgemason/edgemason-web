@@ -41,7 +41,7 @@ func newComputer(t *testing.T, goos string, programs ...string) *computer {
 		t.Setenv(name, c.home)
 	}
 	t.Setenv("LOCALAPPDATA", filepath.Join(c.home, "AppData", "Local"))
-	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_BIN_HOME", "UV_INSTALL_DIR"} {
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_BIN_HOME", "UV_INSTALL_DIR", "XDG_CURRENT_DESKTOP"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("PATH", c.path)
@@ -233,8 +233,9 @@ func TestSetupScanRegistersTheLinkOnLinux(t *testing.T) {
 	c.command("xdg-mime default edgemason-agent.desktop x-scheme-handler/edgemason-agent")
 }
 
-func TestSetupScanQuotesAnAwkwardPathInTheDesktopFile(t *testing.T) {
+func TestSetupScanQuotesAnAwkwardPathInTheDesktopFileOnKDE(t *testing.T) {
 	c := newComputer(t, "linux", "uv", "zenity")
+	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
 	c.exe = `/home/a b/$x%y/edgemason-agent`
 	c.setupScan("--server", "https://api.example.test")
 	entry := c.file(".local", "share", "applications", "edgemason-agent.desktop")

@@ -130,6 +130,7 @@ var installs = []struct {
 	{"space in the agent's path", "home", "my programs/edgemason-agent"},
 	{"spaces in the home folder", "Jane Q Doe", ".local/bin/edgemason-agent"},
 	{"other special characters", "home", `it's "a" (b) $c; d&e #f ~g *?<>| ` + "`h`/edgemason-agent"},
+	{"percent, backslash, comma and equals", "home", `100% a\b, c=d ^/edgemason-agent`},
 }
 
 func TestXdgOpenWithoutADesktopStartsTheAgent(t *testing.T) {
@@ -152,15 +153,6 @@ func TestGioStartsTheAgent(t *testing.T) {
 			d.expectLaunch(exe, "gio", "open")
 		})
 	}
-}
-
-// xdg-open cannot launch such a path: no way of writing a backslash suits both
-// it and gio.
-func TestGioStartsTheAgentFromAPathWithABackslash(t *testing.T) {
-	d := newDesktop(t, "home")
-	exe := d.program(filepath.Join(d.home, `a\b c`, "edgemason-agent"))
-	d.register(exe)
-	d.expectLaunch(exe, "gio", "open")
 }
 
 func TestRegisteringAgainReplacesTheEarlierRegistration(t *testing.T) {
