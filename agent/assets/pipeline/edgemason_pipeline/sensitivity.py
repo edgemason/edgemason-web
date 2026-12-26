@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import concurrent.futures
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
@@ -27,8 +27,8 @@ QUANTIZABLE_OPS = {"Conv", "MatMul", "Gemm"}
 class ScanContext:
     model_path: Path
     all_names: list[str]
-    cal_tensors: list[np.ndarray]
-    eval_samples: list[tuple[np.ndarray, int]]
+    cal_tensors: Sequence[np.ndarray]
+    eval_samples: Sequence[tuple[np.ndarray, int]]
     input_name: str
     baseline_acc: float
     work_dir: Path
@@ -201,8 +201,8 @@ def _run_pool_attempt(
 
 def run_sensitivity_scan(
     model_path: Path,
-    cal_tensors: list[np.ndarray],
-    eval_samples: list[tuple[np.ndarray, int]],
+    cal_tensors: Sequence[np.ndarray],
+    eval_samples: Sequence[tuple[np.ndarray, int]],
     input_name: str,
     baseline_acc: float,
     work_dir: Path,

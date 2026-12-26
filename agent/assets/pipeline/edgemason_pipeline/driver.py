@@ -147,6 +147,8 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                 work_dir,
                 calibration_cache=cache_path,
             )
+            # A layer whose images could not be read scores 0.0 like any failed layer.
+            prepared.eval_samples.check_unchanged()
         unquantizable_op = check_unquantizable_op(model_path)
 
         if not recipes:
@@ -200,6 +202,7 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                 logger.exception("Candidate %s failed", recipe)
                 _discard(out_path)
                 result = {"status": "failed", "reason": str(exc)}
+            prepared.eval_samples.check_unchanged()
             agent.ask("candidate", recipe=recipe, **result)
 
         return prepared.eval_warnings

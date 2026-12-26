@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 import os
 from pathlib import Path
 import shutil
@@ -16,7 +17,7 @@ _QUANTIZABLE_OPS = {"Conv", "MatMul", "Gemm"}
 
 def prepare_calibration_cache(
     model_path: Path,
-    cal_tensors: list[np.ndarray],
+    cal_tensors: Sequence[np.ndarray],
     input_name: str,
     cache_path: Path,
 ) -> Path:

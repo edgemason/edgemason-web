@@ -1,5 +1,5 @@
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, replace
 import io
 from pathlib import Path, PurePosixPath
 import zipfile
@@ -29,30 +29,96 @@ class DatasetEvalError(Exception):
     pass
 
 
+class DatasetChangedError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class DecodeSettings:
+    size: tuple[int, int]
+    channels: int
+    is_nhwc: bool
+    preprocess_mode: str
+
+    def decode(self, raw_bytes: bytes) -> np.ndarray:
+        return _decode_image(raw_bytes, self.size, self.channels, self.is_nhwc, self.preprocess_mode)
+
+
+def _stamp(path: Path) -> tuple[int, int]:
+    stat = path.stat()
+    return stat.st_size, stat.st_mtime_ns
+
+
+@dataclass(frozen=True, eq=False)
+class ZipImages(Sequence):
+    """Images of the dataset ZIP, decoded each time they are read and never kept.
+
+    Holds only where they are, so it is cheap to send to a scan worker.
+    Items are tensors, or (tensor, label) pairs when there are labels.
+    """
+
+    dataset_zip: Path
+    stamp: tuple[int, int]
+    settings: DecodeSettings
+    entries: list[zipfile.ZipInfo]
+    labels: list[int] | None = None
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            labels = None if self.labels is None else self.labels[index]
+            return replace(self, entries=self.entries[index], labels=labels)
+        with self._open() as zf:
+            return self._read(zf, index)
+
+    def __iter__(self) -> Iterator:
+        with self._open() as zf:  # once for all: opening reads the whole file list
+            for index in range(len(self.entries)):
+                yield self._read(zf, index)
+
+    def check_unchanged(self) -> None:
+        """The ZIP is the user's own file and is read for the whole run."""
+        try:
+            unchanged = _stamp(self.dataset_zip) == self.stamp
+        except OSError:
+            unchanged = False
+        if not unchanged:
+            raise DatasetChangedError(
+                f"The dataset file '{self.dataset_zip.name}' changed while it was being used. Start the test again."
+            )
+
+    def _open(self) -> zipfile.ZipFile:
+        self.check_unchanged()
+        return zipfile.ZipFile(self.dataset_zip, "r")
+
+    def _read(self, zf: zipfile.ZipFile, index: int):
+        tensor = self.settings.decode(zf.read(self.entries[index]))
+        return tensor if self.labels is None else (tensor, self.labels[index])
+
+
 @dataclass
 class PreparedDataset:
     input_name: str
-    cal_tensors: list[np.ndarray]
-    eval_samples: list[tuple[np.ndarray, int]]
+    cal_tensors: ZipImages
+    eval_samples: ZipImages
     classes: list[str]
     eval_warnings: list[str]
 
 
 class ListCalibrationDataReader(CalibrationDataReader):
-    def __init__(self, input_name: str, tensors: list[np.ndarray]) -> None:
+    def __init__(self, input_name: str, tensors: Iterable[np.ndarray]) -> None:
         self._input_name = input_name
         self._tensors = tensors
-        self._idx = 0
+        self.rewind()
 
     def get_next(self) -> dict[str, np.ndarray] | None:  # pyright: ignore[reportIncompatibleMethodOverride]
-        if self._idx >= len(self._tensors):
-            return None
-        item = {self._input_name: self._tensors[self._idx]}
-        self._idx += 1
-        return item
+        tensor = next(self._remaining, None)
+        return None if tensor is None else {self._input_name: tensor}
 
     def rewind(self) -> None:
-        self._idx = 0
+        self._remaining = iter(self._tensors)
 
 
 def inspect_model_input(model_path: Path) -> tuple[str, tuple[int, int], int, bool]:
@@ -160,6 +226,7 @@ def load_and_validate_dataset(
     cal_entries: list[tuple[str, str, zipfile.ZipInfo]] = []
     eval_entries: list[tuple[str, str, zipfile.ZipInfo]] = []
 
+    stamp = _stamp(dataset_zip)
     with zipfile.ZipFile(dataset_zip, "r") as zf:
         for info in zf.infolist():
             if info.is_dir():
@@ -180,32 +247,36 @@ def load_and_validate_dataset(
         )
         class_to_idx = {cls: i for i, cls in enumerate(classes)}
 
-        cal_tensors: list[np.ndarray] = []
+        settings = DecodeSettings(hw, channels, is_nhwc, preprocess_mode)
+
+        # Every image is decoded once here to find the bad ones, and dropped again.
+        calibration: list[zipfile.ZipInfo] = []
         for rel_path, _, info in sorted(cal_entries, key=lambda x: x[0]):
             try:
-                raw = zf.read(info)
-                tensor = _decode_image(raw, hw, channels, is_nhwc, preprocess_mode)
-                cal_tensors.append(tensor)
+                settings.decode(zf.read(info))
             except Exception as exc:
                 raise DatasetCalibrationError(rel_path, str(exc)) from exc
+            calibration.append(info)
 
-        eval_samples: list[tuple[np.ndarray, int]] = []
+        evaluation: list[zipfile.ZipInfo] = []
+        labels: list[int] = []
         eval_warnings: list[str] = []
         for rel_path, cls_name, info in sorted(eval_entries, key=lambda x: x[0]):
             try:
-                raw = zf.read(info)
-                tensor = _decode_image(raw, hw, channels, is_nhwc, preprocess_mode)
-                eval_samples.append((tensor, class_to_idx[cls_name]))
+                settings.decode(zf.read(info))
             except Exception as exc:
                 eval_warnings.append(f"Skipped corrupt eval image '{rel_path}': {exc}")
+                continue
+            evaluation.append(info)
+            labels.append(class_to_idx[cls_name])
 
-    if not eval_samples:
+    if not evaluation:
         raise DatasetEvalError("No valid eval images could be decoded.")
 
     return PreparedDataset(
         input_name=input_name,
-        cal_tensors=cal_tensors,
-        eval_samples=eval_samples,
+        cal_tensors=ZipImages(dataset_zip, stamp, settings, calibration),
+        eval_samples=ZipImages(dataset_zip, stamp, settings, evaluation, labels),
         classes=classes,
         eval_warnings=eval_warnings,
     )

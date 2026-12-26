@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -8,7 +9,7 @@ TOP_K = 5  # top-5 accuracy metric contract
 
 def measure_top1_top5(
     onnx_path: Path,
-    eval_samples: list[tuple[np.ndarray, int]],
+    eval_samples: Sequence[tuple[np.ndarray, int]],
     input_name: str,
     intra_op_threads: int = 0,
 ) -> tuple[float, float | None]:
@@ -44,7 +45,7 @@ def measure_top1_top5(
 
 def measure_accuracy(
     onnx_path: Path,
-    eval_samples: list[tuple[np.ndarray, int]],
+    eval_samples: Sequence[tuple[np.ndarray, int]],
     input_name: str,
     intra_op_threads: int = 0,
 ) -> float:

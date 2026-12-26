@@ -81,8 +81,8 @@ def peak_bytes(model: Path, tmp_path: Path, images_per_split: int) -> int:
 
 def test_peak_memory_does_not_grow_with_the_number_of_images(big_input_model, tmp_path: Path) -> None:
     peak_bytes(big_input_model, tmp_path, 1)  # imports and caches are not the dataset's
-    few = peak_bytes(big_input_model, tmp_path, 40)
-    many = peak_bytes(big_input_model, tmp_path, 160)
+    few = peak_bytes(big_input_model, tmp_path, 120)
+    many = peak_bytes(big_input_model, tmp_path, 360)
 
     # Holding every image would add 360 x 2 x 0.6 MB, about 430 MB.
     assert many - few < 20 * TENSOR_BYTES

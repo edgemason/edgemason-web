@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 import shutil
 
@@ -31,7 +32,7 @@ def build_candidate(
     recipe: str,
     input_model_path: Path,
     output_path: Path,
-    cal_tensors: list[np.ndarray],
+    cal_tensors: Sequence[np.ndarray],
     input_name: str,
     sensitivity_rankings: list[dict],
     calibration_cache: Path | None = None,
