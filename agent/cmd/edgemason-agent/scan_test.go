@@ -216,6 +216,7 @@ type scanner struct {
 	data           string
 	model, dataset string
 	checkIn        time.Duration
+	broken         pipelineDriver // used instead of the fake driver
 }
 
 func newScanner(t *testing.T) *scanner {
@@ -250,10 +251,14 @@ func (s *scanner) write(path, text string) {
 }
 
 func (s *scanner) deps() scanDeps {
+	driver := pipelineDriver(s.driver.command)
+	if s.broken != nil {
+		driver = s.broken
+	}
 	return scanDeps{
 		goos:      "linux",
 		dialogs:   s.dialogs,
-		driver:    s.driver.command,
+		driver:    driver,
 		dataDir:   s.data,
 		client:    newScanHTTPClient(),
 		checkIn:   s.checkIn,
