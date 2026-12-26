@@ -6,6 +6,8 @@ import zipfile
 
 import onnx
 
+from edgemason_pipeline.dataset import sort_class_names
+
 
 class CheckError(Exception):
     pass
@@ -23,6 +25,16 @@ def _validate_onnx_file(path: Path) -> None:
         raise CheckError(
             f"The uploaded model file ('{path.name}') is not a valid ONNX model and could not be loaded: {exc}"
         ) from exc
+
+
+def _missing_classes(split: str, missing: set[str]) -> str:
+    """How many classes a split lacks and the first five: a dataset can have thousands."""
+    text = f"{len(missing)} missing from {split}/"
+    if not missing:
+        return text
+    names = sort_class_names(missing)
+    more = ", ..." if len(names) > 5 else ""
+    return f"{text} ({', '.join(names[:5])}{more})"
 
 
 def _validate_dataset_zip(path: Path) -> None:
@@ -71,10 +83,10 @@ def _validate_dataset_zip(path: Path) -> None:
             )
 
         if cal_classes != eval_classes:
-            cal_str = ",".join(sorted(cal_classes))
-            eval_str = ",".join(sorted(eval_classes))
             raise CheckError(
-                f"Dataset class folders do not match between calibration/ and eval/: calibration classes: [{cal_str}]; eval classes: [{eval_str}]."
+                "Dataset class folders do not match between calibration/ and eval/: "
+                f"{_missing_classes('calibration', eval_classes - cal_classes)}; "
+                f"{_missing_classes('eval', cal_classes - eval_classes)}."
             )
 
         if cal_count < 100:
