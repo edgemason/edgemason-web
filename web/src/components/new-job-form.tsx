@@ -31,7 +31,8 @@ const CHOICE =
   "flex cursor-pointer items-start gap-3 rounded-2xl border border-rule bg-paper p-4 " +
   "has-[:checked]:border-accent has-[:checked]:bg-[#e8f0fe] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent";
 
-function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: ReactNode }) {
+// A step without `done` can't be completed on this page, so it keeps its number.
+function Step({ n, title, done, children }: { n: number; title: string; done?: boolean; children: ReactNode }) {
   return (
     <section className="box" aria-labelledby={`step-${n}`}>
       <div className="flex items-center gap-3">
@@ -211,7 +212,7 @@ export function NewJobForm() {
         {errors.device && <p className="mt-2 text-[13px] text-mark">{errors.device}</p>}
       </Step>
 
-      <Step n={2} title="Your files" done={false}>
+      <Step n={2} title="Your files">
         <p className="text-[14px] leading-[1.5] text-measure">
           You&apos;ll choose these on your computer after pressing{" "}
           <span className="font-medium text-ink">Start testing</span>.

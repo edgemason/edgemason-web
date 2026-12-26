@@ -1,4 +1,5 @@
 import { recipeName, skipText } from "@/lib/names";
+import { isComputerIdle } from "@/lib/scan";
 import type { JobDetail } from "@/lib/types";
 
 const BASE_STEPS = [
@@ -16,9 +17,7 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
     job.status === "failed" ||
     job.status === "cancelled";
 
-  // Until the computer is working again, none of its steps is running.
-  const computerIdle =
-    job.scan?.state === "not_started" || job.scan?.state === "silent" || job.scan?.state === "link_expired";
+  const computerIdle = isComputerIdle(job.scan);
 
   return (
     <section>

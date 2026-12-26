@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { recipeName } from "@/lib/names";
+import { isComputerIdle } from "@/lib/scan";
 import type { JobCandidate, JobDetail } from "@/lib/types";
 
 function Tile({ label, value, note }: { label: string; value: string; note: string }) {
@@ -77,11 +78,15 @@ export function ResultSummary({ job }: { job: JobDetail }) {
 
   if (job.status === "pending" || job.status === "running") {
     const done = job.progress_total > 0 ? (job.progress_current / job.progress_total) * 100 : 0;
+    // While the computer isn't working, don't say a step is running.
+    const idle = isComputerIdle(job.scan);
     return (
       <section className="mt-6 rounded-[28px] bg-tint p-6 text-center" role="status">
-        <h2 className="text-[22px] font-medium">Testing your model…</h2>
-        <p className="mt-1 text-[14px] text-measure">{job.progress_label?.replace(/^building and measuring (\S+)$/, (_, code) => `testing ${recipeName(code)}`) ??
-            "Waiting to start"}</p>
+        <h2 className="text-[22px] font-medium">{idle ? "Not finished yet" : "Testing your model…"}</h2>
+        {!idle && (
+          <p className="mt-1 text-[14px] text-measure">{job.progress_label?.replace(/^building and measuring (\S+)$/, (_, code) => `testing ${recipeName(code)}`) ??
+              "Waiting to start"}</p>
+        )}
         <div
           className="mx-auto mt-4 h-2.5 max-w-[480px] overflow-hidden rounded-full bg-[#d3e3fd]"
           role="progressbar"

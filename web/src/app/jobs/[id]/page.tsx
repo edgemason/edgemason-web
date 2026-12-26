@@ -89,8 +89,6 @@ export default function JobDetailPage() {
   const finished = job.status !== "pending" && job.status !== "running";
 
   const scanState = job.scan?.state;
-  // While the computer isn't working, "testing" and its progress bar would be untrue.
-  const computerIdle = scanState === "not_started" || scanState === "silent" || scanState === "link_expired";
   const launchLabel =
     scanState === "not_started"
       ? "Open EdgeMason"
@@ -196,7 +194,7 @@ export default function JobDetailPage() {
 
       {job.note && <p className="mt-4 text-center text-[13px] text-measure">{job.note}</p>}
 
-      {!computerIdle && <ResultSummary job={job} />}
+      <ResultSummary job={job} />
       <ResultCharts job={job} />
 
       <details className="box mt-4">

@@ -12,6 +12,7 @@ export function recipeName(recipe: string): string {
   return RECIPES[recipe] ?? recipe;
 }
 
+// "4 times" is MAX_CANDIDATE_RETRIES + 1 on the server; a server test compares them.
 export function skipText(reason: string | null): string {
   if (!reason) return "skipped";
   if (reason === "exceeds_device_ram") return "too big for this Pi's memory";
