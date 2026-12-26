@@ -9,7 +9,7 @@ import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 import pytest
 
-from edgemason_pipeline.dataset import ListCalibrationDataReader, load_and_validate_dataset
+from edgemason_pipeline.dataset import TensorCalibrationDataReader, load_and_validate_dataset
 from edgemason_pipeline.evaluate import measure_accuracy
 from edgemason_pipeline.quantize import build_candidate
 from edgemason_pipeline.sensitivity import (
@@ -65,7 +65,7 @@ def test_t13_cache_gives_identical_quantized_model(toy_inputs, tmp_path: Path) -
     quantize_static(
         model_input=str(TOY_MODEL),
         model_output=str(out_no_cache),
-        calibration_data_reader=ListCalibrationDataReader(prepared.input_name, prepared.cal_tensors),
+        calibration_data_reader=TensorCalibrationDataReader(prepared.input_name, prepared.cal_tensors),
         quant_format=QuantFormat.QDQ,
         activation_type=QuantType.QInt8,
         weight_type=QuantType.QInt8,
@@ -106,7 +106,7 @@ def test_t14_scan_with_cache_matches_old_per_layer_calibration(toy_inputs, tmp_p
         quantize_static(
             model_input=str(TOY_MODEL),
             model_output=str(tmp_out),
-            calibration_data_reader=ListCalibrationDataReader(
+            calibration_data_reader=TensorCalibrationDataReader(
                 prepared.input_name, prepared.cal_tensors
             ),
             quant_format=QuantFormat.QDQ,
@@ -347,7 +347,7 @@ def test_t20_affinity_aware_core_count(
     monkeypatch.setattr(os, "process_cpu_count", lambda: 4)
     monkeypatch.setattr(os, "cpu_count", lambda: 16)
 
-    assert resolve_scan_workers(None, 53) == 3
+    assert resolve_scan_workers(None, 53, 0, 0) == 3
 
     with caplog.at_level(logging.INFO):
         run_sensitivity_scan(

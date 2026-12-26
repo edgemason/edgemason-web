@@ -5,10 +5,10 @@ package linkreg
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
@@ -28,6 +28,8 @@ func Register(ctx context.Context, goos, exe string, run pysetup.CmdRunner) erro
 	}
 }
 
+// The path is quoted, so spaces and shell characters in it are safe: Windows
+// starts the program itself, and no Windows path contains a quote.
 func registerWindows(ctx context.Context, exe string, run pysetup.CmdRunner) error {
 	key := `HKCU\Software\Classes\` + scheme
 	for _, args := range [][]string{
@@ -55,22 +57,41 @@ func registerLinux(ctx context.Context, exe string, run pysetup.CmdRunner) error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	command, err := execLine(exe)
-	if err != nil {
-		return err
+	// Each entry is "<command> scan <link>" for one way of reading the line.
+	name, kdeName := scheme+".desktop", scheme+"-kde.desktop"
+	// Only the general entry claims the link type, so that no other desktop can
+	// pick KDE's.
+	for file, command := range map[string]string{name: execLine(exe), kdeName: quotedExecLine(exe)} {
+		entry := "[Desktop Entry]\n" +
+			"Type=Application\n" +
+			"Name=EdgeMason\n" +
+			"Exec=" + command + "\n" +
+			"Terminal=false\n" +
+			"NoDisplay=true\n"
+		if file == name {
+			entry += "MimeType=x-scheme-handler/" + scheme + ";\n"
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(entry), 0o644); err != nil {
+			return err
+		}
 	}
-	entry := "[Desktop Entry]\n" +
-		"Type=Application\n" +
-		"Name=EdgeMason\n" +
-		"Exec=" + command + "\n" +
-		"Terminal=false\n" +
-		"NoDisplay=true\n" +
-		"MimeType=x-scheme-handler/" + scheme + ";\n"
-	name := scheme + ".desktop"
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(entry), 0o644); err != nil {
+	config := os.Getenv("XDG_CONFIG_HOME")
+	if config == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		config = filepath.Join(home, ".config")
+	}
+	// xdg-mime sets nothing, and reports no error, when this folder is missing.
+	if err := os.MkdirAll(config, 0o755); err != nil {
 		return err
 	}
 	if err := run(ctx, nil, "xdg-mime", "default", name, "x-scheme-handler/"+scheme); err != nil {
+		return err
+	}
+	// KDE reads this list before the general one, whenever setup ran.
+	if err := setDefault(filepath.Join(config, "kde-mimeapps.list"), "x-scheme-handler/"+scheme, kdeName); err != nil {
 		return err
 	}
 	// Refreshes a cache that not every desktop has, so a failure is harmless.
@@ -78,36 +99,71 @@ func registerLinux(ctx context.Context, exe string, run pysetup.CmdRunner) error
 	return nil
 }
 
+// setDefault names the application for one type in a mimeapps.list file, and
+// leaves the rest of the file as it is.
+func setDefault(path, mimeType, entry string) error {
+	const header = "[Default Applications]"
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	var lines []string
+	if text := strings.TrimSuffix(string(data), "\n"); text != "" {
+		lines = strings.Split(text, "\n")
+	}
+	var out []string
+	added, inSection := false, false
+	for _, line := range lines {
+		if strings.HasPrefix(line, "[") {
+			inSection = strings.TrimSpace(line) == header
+		}
+		if key, _, found := strings.Cut(line, "="); inSection && found && strings.TrimSpace(key) == mimeType {
+			continue
+		}
+		out = append(out, line)
+		if inSection && !added && strings.TrimSpace(line) == header {
+			out = append(out, mimeType+"="+entry)
+			added = true
+		}
+	}
+	if !added {
+		out = append(out, header, mimeType+"="+entry)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, []byte(strings.Join(out, "\n")+"\n"), 0o644)
+}
+
 // Characters that stop a path from being written as it is in an Exec line.
 const special = " \t\n\"'\\><~|&;$*?#()`%="
 
-// execLine is the Exec value that runs "<exe> scan <link>".
+// execLine is the Exec value for gio, the desktops and xdg-open.
 //
-// Two programs read it differently. gio and the desktops follow the Desktop
-// Entry specification and need a path with a space to be quoted. xdg-open
-// without a desktop takes the first word as the program and does not unquote.
-// So such a path is not written at all: sh gets it in base64, in a script with
-// no space, quote or backslash, which both read as one word.
-//
-// KDE runs a line with "$" in it through a second shell, which would break the
-// script. It reads quotes properly, so it gets the quoted form.
-func execLine(exe string) (string, error) {
-	switch {
-	case !strings.ContainsAny(exe, special):
-		return exe + " scan %u", nil
-	case slices.Contains(strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":"), "KDE"):
-		return quotedArg(exe) + " scan %u", nil
+// They read it differently. gio and the desktops follow the Desktop Entry
+// specification and need a path with a space to be quoted. xdg-open without a
+// desktop takes the first word as the program and does not unquote. So such a
+// path is not written at all: sh gets a script in base64, in one word with no
+// space, quote or backslash, which both read the same way. eval joins the
+// decoded words with single spaces again, and the script quotes the path, "$0"
+// (scan) and "$1" (the link), so nothing in them is split or run.
+func execLine(exe string) string {
+	if !strings.ContainsAny(exe, special) {
+		return exe + " scan %u"
 	}
-	// The script splits its last line at this character, so it must be in
-	// neither the path nor the link.
-	for _, separator := range ",^!@+" {
-		if !strings.ContainsRune(exe, separator) {
-			return "sh -c p=$(echo${IFS}" + base64.StdEncoding.EncodeToString([]byte(exe)) +
-				"|base64${IFS}-d);IFS=" + string(separator) + ";set${IFS}-f;" +
-				"exec${IFS}$p${IFS}$0${IFS}$1 scan %u", nil
-		}
+	encode := base64.StdEncoding.EncodeToString
+	script := `exec "$(echo ` + encode([]byte(exe)) + `|base64 -d)" "$0" "$1"`
+	return "sh -c eval${IFS}$(echo${IFS}" + encode([]byte(script)) + "|base64${IFS}-d) scan %u"
+}
+
+// quotedExecLine is the Exec value for KDE, which runs a line with "$" in it
+// through a second shell and so would break execLine's script. It reads quotes
+// properly.
+func quotedExecLine(exe string) string {
+	if !strings.ContainsAny(exe, special) {
+		return exe + " scan %u"
 	}
-	return "", fmt.Errorf("%s has too many special characters; move the agent to a simpler folder", exe)
+	return quotedArg(exe) + " scan %u"
 }
 
 // quotedArg quotes a path as the Desktop Entry specification asks.
@@ -122,7 +178,8 @@ const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks
 	"LaunchServices.framework/Support/lsregister"
 
 // registerMacOS makes a small AppleScript app. macOS delivers a link as an event
-// to an app, never as an argument to a plain program.
+// to an app, never as an argument to a plain program. The path and the link each
+// reach the shell quoted, so spaces and shell characters in them are safe.
 func registerMacOS(ctx context.Context, exe string, run pysetup.CmdRunner) error {
 	home, err := os.UserHomeDir()
 	if err != nil {

@@ -1,6 +1,7 @@
 from collections import deque
 from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import io
 from pathlib import Path, PurePosixPath
@@ -35,7 +36,11 @@ _BATCH_SIZE = 8  # decoded images held at once while reading through a dataset
 _DECODE_THREADS = 2
 
 
-class DatasetChangedError(Exception):
+class DatasetReadError(OSError):
+    """An image that was fine when the dataset was checked could not be read again."""
+
+
+class DatasetChangedError(DatasetReadError):
     pass
 
 
@@ -47,7 +52,21 @@ class DecodeSettings:
     preprocess_mode: str
 
     def decode(self, raw_bytes: bytes) -> np.ndarray:
-        return _decode_image(raw_bytes, self.size, self.channels, self.is_nhwc, self.preprocess_mode)
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img.load()
+            mode = "L" if self.channels == 1 else "RGB"
+            converted = img.convert(mode)
+            if self.preprocess_mode in _CENTER_CROP_MODES:
+                resized = _resize_center_crop(converted, self.size)
+            else:
+                resized = converted.resize((self.size[1], self.size[0]), Image.Resampling.BILINEAR)
+            arr = np.asarray(resized, dtype=np.float32) / 255.0
+        if self.channels == 1 and arr.ndim == 2:
+            arr = arr[:, :, np.newaxis]
+        arr = _apply_preprocess(arr, self.channels, self.preprocess_mode)
+        if not self.is_nhwc:
+            arr = np.transpose(arr, (2, 0, 1))
+        return np.expand_dims(arr, axis=0).astype(np.float32)
 
 
 def _stamp(path: Path) -> tuple[int, int]:
@@ -60,36 +79,36 @@ class ZipImages(Sequence):
     """Images of the dataset ZIP, decoded each time they are read and never kept.
 
     Holds only where they are, so it is cheap to send to a scan worker.
-    Items are tensors, or (tensor, label) pairs when there are labels.
     """
 
     dataset_zip: Path
     stamp: tuple[int, int]
     settings: DecodeSettings
     entries: list[zipfile.ZipInfo]
-    labels: list[int] | None = None
 
     def __len__(self) -> int:
         return len(self.entries)
 
     def __getitem__(self, index):
         if isinstance(index, slice):
-            labels = None if self.labels is None else self.labels[index]
-            return replace(self, entries=self.entries[index], labels=labels)
-        with self._open() as zf:
-            tensor = self.settings.decode(zf.read(self.entries[index]))
-        return tensor if self.labels is None else (tensor, self.labels[index])
+            return self._slice(index)
+        entry = self.entries[index]
+        with self._open() as zf, self._reading():
+            tensor = self.settings.decode(zf.read(entry))
+        return self._item(index, tensor)
 
     def __iter__(self) -> Iterator:
         # A small batch is decoded ahead, beside the model that is running on the one before.
         with self._open() as zf, ThreadPoolExecutor(_DECODE_THREADS) as pool:
             ahead: deque = deque()
             for index, entry in enumerate(self.entries):
-                ahead.append((index, pool.submit(self.settings.decode, zf.read(entry))))
+                with self._reading():
+                    raw_bytes = zf.read(entry)
+                ahead.append((index, pool.submit(self.settings.decode, raw_bytes)))
                 if len(ahead) == _BATCH_SIZE:
-                    yield self._item(*ahead.popleft())
+                    yield self._decoded(*ahead.popleft())
             while ahead:
-                yield self._item(*ahead.popleft())
+                yield self._decoded(*ahead.popleft())
 
     def check_unchanged(self) -> None:
         """The ZIP is the user's own file and is read for the whole run."""
@@ -104,23 +123,57 @@ class ZipImages(Sequence):
 
     def _open(self) -> zipfile.ZipFile:
         self.check_unchanged()
-        return zipfile.ZipFile(self.dataset_zip, "r")
+        with self._reading():
+            return zipfile.ZipFile(self.dataset_zip, "r")
 
-    def _item(self, index: int, decoded: Future):
-        tensor = decoded.result()
-        return tensor if self.labels is None else (tensor, self.labels[index])
+    @contextmanager
+    def _reading(self) -> Iterator[None]:
+        """Every image decoded when the dataset was checked, so a failure now is the computer's."""
+        try:
+            yield
+        except MemoryError:
+            raise
+        except Exception as exc:
+            self.check_unchanged()
+            raise DatasetReadError(
+                f"Could not read the dataset file '{self.dataset_zip.name}': {exc}. Start the test again."
+            ) from exc
+
+    def _decoded(self, index: int, decoded: Future):
+        with self._reading():
+            tensor = decoded.result()
+        return self._item(index, tensor)
+
+    def _item(self, index: int, tensor: np.ndarray):
+        return tensor
+
+    def _slice(self, part: slice):
+        return replace(self, entries=self.entries[part])
+
+
+@dataclass(frozen=True, eq=False)
+class ZipSamples(ZipImages):
+    """Images with their class: items are (tensor, label) pairs."""
+
+    labels: list[int]
+
+    def _item(self, index: int, tensor: np.ndarray):
+        return tensor, self.labels[index]
+
+    def _slice(self, part: slice):
+        return replace(self, entries=self.entries[part], labels=self.labels[part])
 
 
 @dataclass
 class PreparedDataset:
     input_name: str
     cal_tensors: ZipImages
-    eval_samples: ZipImages
+    eval_samples: ZipSamples
     classes: list[str]
     eval_warnings: list[str]
 
 
-class ListCalibrationDataReader(CalibrationDataReader):
+class TensorCalibrationDataReader(CalibrationDataReader):
     def __init__(self, input_name: str, tensors: Iterable[np.ndarray]) -> None:
         self._input_name = input_name
         self._tensors = tensors
@@ -203,30 +256,6 @@ def _resize_center_crop(img: Image.Image, size: tuple[int, int]) -> Image.Image:
     return resized.crop((left, top, left + width, top + height))
 
 
-def _decode_image(
-    raw_bytes: bytes,
-    size: tuple[int, int],
-    channels: int,
-    is_nhwc: bool,
-    preprocess_mode: str,
-) -> np.ndarray:
-    with Image.open(io.BytesIO(raw_bytes)) as img:
-        img.load()
-        mode = "L" if channels == 1 else "RGB"
-        converted = img.convert(mode)
-        if preprocess_mode in _CENTER_CROP_MODES:
-            resized = _resize_center_crop(converted, size)
-        else:
-            resized = converted.resize((size[1], size[0]), Image.Resampling.BILINEAR)
-        arr = np.asarray(resized, dtype=np.float32) / 255.0
-    if channels == 1 and arr.ndim == 2:
-        arr = arr[:, :, np.newaxis]
-    arr = _apply_preprocess(arr, channels, preprocess_mode)
-    if not is_nhwc:
-        arr = np.transpose(arr, (2, 0, 1))
-    return np.expand_dims(arr, axis=0).astype(np.float32)
-
-
 def load_and_validate_dataset(
     dataset_zip: Path,
     model_path: Path,
@@ -267,6 +296,8 @@ def load_and_validate_dataset(
         for rel_path, _, info in sorted(cal_entries, key=lambda x: x[0]):
             try:
                 settings.decode(zf.read(info))
+            except MemoryError:
+                raise
             except Exception as exc:
                 raise DatasetCalibrationError(rel_path, str(exc)) from exc
             calibration.append(info)
@@ -277,6 +308,8 @@ def load_and_validate_dataset(
         for rel_path, cls_name, info in sorted(eval_entries, key=lambda x: x[0]):
             try:
                 settings.decode(zf.read(info))
+            except MemoryError:
+                raise
             except Exception as exc:
                 eval_warnings.append(f"Skipped corrupt eval image '{rel_path}': {exc}")
                 continue
@@ -289,7 +322,7 @@ def load_and_validate_dataset(
     return PreparedDataset(
         input_name=input_name,
         cal_tensors=ZipImages(dataset_zip, stamp, settings, calibration),
-        eval_samples=ZipImages(dataset_zip, stamp, settings, evaluation, labels),
+        eval_samples=ZipSamples(dataset_zip, stamp, settings, evaluation, labels),
         classes=classes,
         eval_warnings=eval_warnings,
     )

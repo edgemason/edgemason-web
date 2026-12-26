@@ -238,7 +238,7 @@ func TestSetupScanQuotesAnAwkwardPathInTheDesktopFileOnKDE(t *testing.T) {
 	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
 	c.exe = `/home/a b/$x%y/edgemason-agent`
 	c.setupScan("--server", "https://api.example.test")
-	entry := c.file(".local", "share", "applications", "edgemason-agent.desktop")
+	entry := c.file(".local", "share", "applications", "edgemason-agent-kde.desktop")
 	// Desktop Entry rules: quote, escape "$" for the Exec key (written "\\$" in
 	// the file), and double "%".
 	want := `Exec="/home/a b/\\$x%%y/edgemason-agent" scan %u`

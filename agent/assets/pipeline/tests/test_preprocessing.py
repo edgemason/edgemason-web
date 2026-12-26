@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from edgemason_pipeline.dataset import (
-    _decode_image,
+    DecodeSettings,
     load_and_validate_dataset,
     sort_class_names,
 )
@@ -26,40 +26,40 @@ def test_decode_image_preprocess_modes() -> None:
     # Exact /255 values: 102/255 = 0.4, 153/255 = 0.6, 204/255 = 0.8
     raw = _solid_png_bytes((102, 153, 204), size=(4, 4))
 
-    arr_z2o = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="zero_to_one")
+    arr_z2o = DecodeSettings((4, 4), 3, False, "zero_to_one").decode(raw)
     assert arr_z2o.shape == (1, 3, 4, 4)
     np.testing.assert_allclose(arr_z2o[0, 0], 0.4, atol=1e-5)
     np.testing.assert_allclose(arr_z2o[0, 1], 0.6, atol=1e-5)
     np.testing.assert_allclose(arr_z2o[0, 2], 0.8, atol=1e-5)
 
-    arr_sym = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="symmetric")
+    arr_sym = DecodeSettings((4, 4), 3, False, "symmetric").decode(raw)
     assert arr_sym.shape == (1, 3, 4, 4)
     np.testing.assert_allclose(arr_sym[0, 0], 102 / 127.5 - 1.0, atol=1e-5)
     np.testing.assert_allclose(arr_sym[0, 1], 153 / 127.5 - 1.0, atol=1e-5)
     np.testing.assert_allclose(arr_sym[0, 2], 204 / 127.5 - 1.0, atol=1e-5)
 
-    arr_img = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="imagenet_meanstd")
+    arr_img = DecodeSettings((4, 4), 3, False, "imagenet_meanstd").decode(raw)
     assert arr_img.shape == (1, 3, 4, 4)
     np.testing.assert_allclose(arr_img[0, 0], (0.4 - 0.485) / 0.229, atol=1e-5)
     np.testing.assert_allclose(arr_img[0, 1], (0.6 - 0.456) / 0.224, atol=1e-5)
     np.testing.assert_allclose(arr_img[0, 2], (0.8 - 0.406) / 0.225, atol=1e-5)
 
-    arr_raw = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="raw_0_255")
+    arr_raw = DecodeSettings((4, 4), 3, False, "raw_0_255").decode(raw)
     np.testing.assert_allclose(arr_raw[0, 0], 102.0, atol=1e-3)
     np.testing.assert_allclose(arr_raw[0, 1], 153.0, atol=1e-3)
     np.testing.assert_allclose(arr_raw[0, 2], 204.0, atol=1e-3)
 
     # caffe: channels reordered to BGR, then per-channel mean subtracted on the 0-255 scale
-    arr_caffe = _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="caffe")
+    arr_caffe = DecodeSettings((4, 4), 3, False, "caffe").decode(raw)
     np.testing.assert_allclose(arr_caffe[0, 0], 204.0 - 103.939, atol=1e-3)
     np.testing.assert_allclose(arr_caffe[0, 1], 153.0 - 116.779, atol=1e-3)
     np.testing.assert_allclose(arr_caffe[0, 2], 102.0 - 123.68, atol=1e-3)
 
-    arr_caffe_nhwc = _decode_image(raw, (4, 4), 3, is_nhwc=True, preprocess_mode="caffe")
+    arr_caffe_nhwc = DecodeSettings((4, 4), 3, True, "caffe").decode(raw)
     np.testing.assert_allclose(arr_caffe_nhwc[0, :, :, 0], 204.0 - 103.939, atol=1e-3)
 
     with pytest.raises(ValueError, match="Unsupported preprocess_mode"):
-        _decode_image(raw, (4, 4), 3, is_nhwc=False, preprocess_mode="invalid")
+        DecodeSettings((4, 4), 3, False, "invalid").decode(raw)
 
 
 def test_imagenet_meanstd_center_crops_instead_of_stretching() -> None:
@@ -70,17 +70,17 @@ def test_imagenet_meanstd_center_crops_instead_of_stretching() -> None:
     img.save(buf, format="PNG")
     raw = buf.getvalue()
 
-    cropped = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode="imagenet_meanstd")
+    cropped = DecodeSettings((8, 8), 3, False, "imagenet_meanstd").decode(raw)
     assert cropped.shape == (1, 3, 8, 8)
     np.testing.assert_allclose(cropped[0, 0], (1.0 - 0.485) / 0.229, atol=1e-5)
     np.testing.assert_allclose(cropped[0, 2], (0.0 - 0.406) / 0.225, atol=1e-5)
 
-    stretched = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode="zero_to_one")
+    stretched = DecodeSettings((8, 8), 3, False, "zero_to_one").decode(raw)
     assert stretched[0, 2, :, 0].mean() > 0.5
 
     # Every pretrained-checkpoint mode crops; only zero_to_one keeps the plain stretch.
     for mode in ("symmetric", "caffe", "raw_0_255"):
-        arr = _decode_image(raw, (8, 8), 3, is_nhwc=False, preprocess_mode=mode)
+        arr = DecodeSettings((8, 8), 3, False, mode).decode(raw)
         blue_idx = 0 if mode == "caffe" else 2
         red_idx = 2 if mode == "caffe" else 0
         assert arr[0, red_idx].min() > arr[0, blue_idx].max(), mode

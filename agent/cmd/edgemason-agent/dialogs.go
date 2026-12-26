@@ -31,8 +31,9 @@ const (
 	maxWindowTitle = 200
 )
 
-// boundedDialogs keeps every window that size, whatever a message carries:
-// pipeline errors, server answers, process output, names and accounts.
+// boundedDialogs keeps the text of every window, and the title of a file window,
+// that size, whatever a message carries: pipeline errors, server answers, process
+// output, names and accounts. The titles of the other windows are fixed.
 type boundedDialogs struct{ dialogs }
 
 func (d boundedDialogs) confirm(title, text string) bool {

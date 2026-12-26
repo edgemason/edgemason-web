@@ -43,7 +43,7 @@ PIPELINE_ROOT = Path(__file__).resolve().parents[1]
 if str(PIPELINE_ROOT) not in sys.path:
     sys.path.insert(0, str(PIPELINE_ROOT))
 
-from edgemason_pipeline.dataset import ListCalibrationDataReader  # noqa: E402
+from edgemason_pipeline.dataset import TensorCalibrationDataReader  # noqa: E402
 from edgemason_pipeline.evaluate import measure_accuracy, measure_top1_top5  # noqa: E402
 from edgemason_pipeline.quantize import EXECUTION_ORDER, build_candidate  # noqa: E402
 from edgemason_pipeline.sensitivity import (  # noqa: E402
@@ -585,7 +585,7 @@ def _run_phase_breakdown(
             quantize_static(
                 model_input=str(cache_in),
                 model_output=str(cache_out),
-                calibration_data_reader=ListCalibrationDataReader(input_name, cal_tensors),
+                calibration_data_reader=TensorCalibrationDataReader(input_name, cal_tensors),
                 quant_format=QuantFormat.QDQ,
                 activation_type=QuantType.QInt8,
                 weight_type=QuantType.QInt8,
@@ -618,7 +618,7 @@ def _run_phase_breakdown(
                 quantize_static(
                     model_input=str(tmp_in),
                     model_output=str(tmp_out1),
-                    calibration_data_reader=ListCalibrationDataReader(input_name, cal_tensors),
+                    calibration_data_reader=TensorCalibrationDataReader(input_name, cal_tensors),
                     quant_format=QuantFormat.QDQ,
                     activation_type=QuantType.QInt8,
                     weight_type=QuantType.QInt8,

@@ -3,16 +3,12 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import concurrent.futures
 from concurrent.futures.process import BrokenProcessPool
-import ctypes
 from dataclasses import dataclass
 import logging
 import multiprocessing
 import os
 from pathlib import Path
-import re
 import shutil
-import subprocess
-import sys
 import time
 
 import numpy as np
@@ -20,7 +16,9 @@ import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 
 from edgemason_pipeline.calibration import prepare_calibration_cache
+from edgemason_pipeline.dataset import inspect_model_input
 from edgemason_pipeline.evaluate import measure_accuracy
+from edgemason_pipeline.memory import available_memory, is_out_of_memory
 
 logger = logging.getLogger(__name__)
 
@@ -125,58 +123,31 @@ _SPARE_BYTES = 512 * 1024 * 1024
 # for a 13 MB model and 400 MB for a 97 MB one; these give a margin over that.
 _WORKER_BASE_BYTES = 200 * 1024 * 1024
 _WORKER_BYTES_PER_MODEL_BYTE = 4
+# On top of that, per byte of one decoded image: a worker holds several decoded images and the
+# model's activations, which grow with the resolution. A reckoning, not a measurement: it adds
+# 40 MB at 224x224 and 800 MB at 1024x1024.
+_WORKER_BYTES_PER_IMAGE_BYTE = 64
 
 
-def parse_vm_stat(report: str) -> int:
-    """Free memory from the output of macOS's vm_stat: pages that can be had without swapping."""
-    page_size = int(re.search(r"page size of (\d+) bytes", report).group(1))
-    pages = re.findall(r"^Pages (?:free|inactive|speculative):\s+(\d+)", report, re.MULTILINE)
-    return page_size * sum(map(int, pages))
-
-
-def available_memory() -> int | None:
-    """Bytes that can be used now without swapping, or None when that cannot be told."""
-    try:
-        if sys.platform == "win32":
-
-            class MemoryStatus(ctypes.Structure):
-                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                    (name, ctypes.c_ulonglong)
-                    for name in ("total", "available", "total_page", "available_page",
-                                 "total_virtual", "available_virtual", "available_extended")
-                ]
-
-            status = MemoryStatus(length=ctypes.sizeof(MemoryStatus))
-            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return None
-            return status.available
-        if sys.platform == "darwin":
-            report = subprocess.run(["vm_stat"], capture_output=True, text=True, check=True).stdout
-            return parse_vm_stat(report)
-        with open("/proc/meminfo", encoding="ascii") as meminfo:
-            for line in meminfo:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) * 1024
-    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
-        logger.warning("Could not read the free memory", exc_info=True)
-    return None
-
-
-def _default_workers(model_bytes: int | None) -> int:
+def _default_workers(model_bytes: int, image_bytes: int) -> int:
     """One per CPU but one, and no more than the free memory holds."""
     workers = max(1, (os.process_cpu_count() or 1) - 1)
-    free = None if model_bytes is None else available_memory()
+    free = available_memory()
     if free is None:
         return workers
-    per_worker = _WORKER_BASE_BYTES + _WORKER_BYTES_PER_MODEL_BYTE * model_bytes
+    per_worker = (
+        _WORKER_BASE_BYTES
+        + _WORKER_BYTES_PER_MODEL_BYTE * model_bytes
+        + _WORKER_BYTES_PER_IMAGE_BYTE * image_bytes
+    )
     return max(1, min(workers, (free - _SPARE_BYTES) // per_worker))
 
 
-def resolve_scan_workers(requested: int | None, n_layers: int, model_bytes: int | None = None) -> int:
+def resolve_scan_workers(requested: int | None, n_layers: int, model_bytes: int, image_bytes: int) -> int:
     """Resolve effective worker process count, clamped to [1, max(1, n_layers)]."""
     if requested is None:
         configured = _workers_from_env()
-        val = configured if configured is not None else _default_workers(model_bytes)
+        val = configured if configured is not None else _default_workers(model_bytes, image_bytes)
     else:
         val = requested
     if val < 1:
@@ -184,6 +155,14 @@ def resolve_scan_workers(requested: int | None, n_layers: int, model_bytes: int 
     if n_layers == 0:
         return 1
     return min(val, n_layers)
+
+
+def _is_machine_error(error: Exception) -> bool:
+    """A failed read or write, or too little memory, says nothing about the layer.
+
+    It ends the scan: recorded as 0.0 it would rank the layer least sensitive.
+    """
+    return isinstance(error, OSError) or is_out_of_memory(error)
 
 
 def _score_sequential(
@@ -199,6 +178,8 @@ def _score_sequential(
         try:
             results[idx] = score_fn(ctx, idx, node_name)
         except Exception as exc:
+            if _is_machine_error(exc):
+                raise
             err_type = type(exc).__name__
             logger.warning(f"Sensitivity scoring failed for layer {node_name} ({err_type}); recording 0.0")
             results[idx] = 0.0
@@ -242,6 +223,8 @@ def _run_pool_attempt(
                     broke = True
                     break
                 except Exception as exc:
+                    if _is_machine_error(exc):
+                        raise
                     err_type = type(exc).__name__
                     logger.warning(f"Sensitivity scoring failed for layer {node_name} ({err_type}); recording 0.0")
                     results[idx] = 0.0
@@ -277,7 +260,9 @@ def run_sensitivity_scan(
     if not nodes:
         return []
 
-    w = resolve_scan_workers(workers, len(nodes), model_path.stat().st_size)
+    _, (height, width), channels, _ = inspect_model_input(model_path)
+    image_bytes = height * width * channels * 4  # float32
+    w = resolve_scan_workers(workers, len(nodes), model_path.stat().st_size, image_bytes)
     fn = score_fn or score_layer
     cpu_count = os.process_cpu_count() or 1
     all_names = [name for name, _ in nodes]

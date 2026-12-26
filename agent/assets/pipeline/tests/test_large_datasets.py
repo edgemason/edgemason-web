@@ -122,4 +122,5 @@ def test_a_dataset_that_changes_during_a_run_ends_it_with_a_message(step: str, t
         "type": "error",
         "reason": "The dataset file 'data.zip' changed while it was being used. Start the test again.",
     }
-    assert not run.of("candidate")
+    # The fp32 candidate is a copy with the baseline's accuracy: nothing is read for it.
+    assert [m["recipe"] for m in run.of("candidate")] == ([] if step == "scanning" else ["fp32"])

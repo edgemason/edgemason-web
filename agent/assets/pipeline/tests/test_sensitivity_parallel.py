@@ -228,14 +228,14 @@ def test_t9_resolve_scan_workers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
     monkeypatch.delenv("EDGEMASON_SCAN_WORKERS", raising=False)
 
-    assert resolve_scan_workers(None, 10) == 7
-    assert resolve_scan_workers(None, 3) == 3
-    assert resolve_scan_workers(0, 3) == 1
-    assert resolve_scan_workers(99, 3) == 3
-    assert resolve_scan_workers(None, 0) == 1
+    assert resolve_scan_workers(None, 10, 0, 0) == 7
+    assert resolve_scan_workers(None, 3, 0, 0) == 3
+    assert resolve_scan_workers(0, 3, 0, 0) == 1
+    assert resolve_scan_workers(99, 3, 0, 0) == 3
+    assert resolve_scan_workers(None, 0, 0, 0) == 1
 
     monkeypatch.setenv("EDGEMASON_SCAN_WORKERS", "2")
-    assert resolve_scan_workers(None, 10) == 2
+    assert resolve_scan_workers(None, 10, 0, 0) == 2
 
 
 def test_t10_scan_workers_env_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -243,11 +243,11 @@ def test_t10_scan_workers_env_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(os, "process_cpu_count", lambda: 8)
     monkeypatch.setenv("EDGEMASON_SCAN_WORKERS", "4")
-    assert resolve_scan_workers(None, 10) == 4
+    assert resolve_scan_workers(None, 10, 0, 0) == 4
 
     for bad in ("abc", "0", "-2"):
         monkeypatch.setenv("EDGEMASON_SCAN_WORKERS", bad)
-        assert resolve_scan_workers(None, 10) == 7
+        assert resolve_scan_workers(None, 10, 0, 0) == 7
 
 
 def test_t11_thread_budget_param(toy_inputs) -> None:

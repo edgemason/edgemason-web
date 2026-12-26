@@ -7,7 +7,9 @@ import shutil
 from PIL import Image
 import pytest
 
+from edgemason_pipeline.calibration import prepare_calibration_cache
 from edgemason_pipeline.dataset import load_and_validate_dataset
+from edgemason_pipeline.driver import error_reason
 from edgemason_pipeline.sensitivity import run_sensitivity_scan
 from tests.driver_helpers import TOY_DATASET, TOY_MODEL, answer, finish, read_message, start
 from tests.scan_helpers import (
@@ -44,8 +46,6 @@ def test_images_that_can_no_longer_be_read_fail_the_scan(workers: int, tmp_path:
     shutil.copyfile(TOY_DATASET, dataset)
     prepared = load_and_validate_dataset(dataset, TOY_MODEL, "imagenet_meanstd")
     cache = tmp_path / "ranges.json"
-    from edgemason_pipeline.calibration import prepare_calibration_cache
-
     prepare_calibration_cache(TOY_MODEL, prepared.cal_tensors, prepared.input_name, cache)
     damage(dataset)
 
@@ -68,6 +68,13 @@ def test_images_that_can_no_longer_be_read_fail_the_scan(workers: int, tmp_path:
 def test_a_machine_error_while_scoring_fails_the_scan(workers, score_fn, error, tmp_path: Path) -> None:
     with pytest.raises(error):
         scan(tmp_path, workers, score_fn=score_fn)
+
+
+def test_running_out_of_memory_is_said_plainly() -> None:
+    assert error_reason(MemoryError()) == (
+        "The computer ran out of memory. Close other programs, then start the test again."
+    )
+    assert error_reason(ValueError("boom")) == "boom"
 
 
 def test_running_out_of_memory_is_not_a_corrupt_image(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,7 +10,7 @@ import numpy as np
 import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 
-from edgemason_pipeline.dataset import ListCalibrationDataReader
+from edgemason_pipeline.dataset import TensorCalibrationDataReader
 
 _QUANTIZABLE_OPS = {"Conv", "MatMul", "Gemm"}
 
@@ -37,7 +37,7 @@ def prepare_calibration_cache(
     tmp_inferred = cache_path.parent / f"_cal_in_{token}-inferred.onnx"
     tmp_out = cache_path.parent / f"_cal_out_{token}.onnx"
 
-    reader = ListCalibrationDataReader(input_name, cal_tensors)
+    reader = TensorCalibrationDataReader(input_name, cal_tensors)
     try:
         try:
             os.symlink(model_path.resolve(), tmp_in)

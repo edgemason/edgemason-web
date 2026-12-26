@@ -6,7 +6,7 @@ import numpy as np
 import onnx
 from onnxruntime.quantization import QuantFormat, QuantType, quantize_static
 
-from edgemason_pipeline.dataset import ListCalibrationDataReader
+from edgemason_pipeline.dataset import TensorCalibrationDataReader
 from edgemason_pipeline.sensitivity import QUANTIZABLE_OPS
 
 MENU = ["fp32", "int8_full", "int8_k1", "int8_k2", "int8_k4"]
@@ -60,7 +60,7 @@ def build_candidate(
             calibration_cache_path=str(calibration_cache),  # read saved ranges
         )
     else:
-        reader = ListCalibrationDataReader(input_name, cal_tensors)
+        reader = TensorCalibrationDataReader(input_name, cal_tensors)
         quantize_static(
             model_input=str(input_model_path),
             model_output=str(output_path),

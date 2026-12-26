@@ -13,5 +13,6 @@ var BenchFS embed.FS
 //go:embed pipeline/edgemason_pipeline/checks.py pipeline/edgemason_pipeline/dataset.py
 //go:embed pipeline/edgemason_pipeline/driver.py pipeline/edgemason_pipeline/evaluate.py
 //go:embed pipeline/edgemason_pipeline/gate.py pipeline/edgemason_pipeline/inputs.py
+//go:embed pipeline/edgemason_pipeline/memory.py
 //go:embed pipeline/edgemason_pipeline/quantize.py pipeline/edgemason_pipeline/sensitivity.py
 var PipelineFS embed.FS

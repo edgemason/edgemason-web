@@ -35,10 +35,11 @@ from typing import TextIO
 
 from edgemason_pipeline.calibration import prepare_calibration_cache
 from edgemason_pipeline.checks import check_files
-from edgemason_pipeline.dataset import VALID_PREPROCESS_MODES, load_and_validate_dataset
+from edgemason_pipeline.dataset import VALID_PREPROCESS_MODES, DatasetReadError, load_and_validate_dataset
 from edgemason_pipeline.evaluate import measure_top1_top5
 from edgemason_pipeline.gate import gate_candidate
 from edgemason_pipeline.inputs import save_inputs
+from edgemason_pipeline.memory import is_out_of_memory
 from edgemason_pipeline.quantize import EXECUTION_ORDER, build_candidate, check_unquantizable_op
 from edgemason_pipeline.sensitivity import run_sensitivity_scan
 
@@ -102,6 +103,13 @@ def _die_with_parent() -> None:
     threading.Thread(target=watch, daemon=True).start()
 
 
+def error_reason(error: Exception) -> str:
+    """What the user is told when a run fails."""
+    if is_out_of_memory(error):
+        return "The computer ran out of memory. Close other programs, then start the test again."
+    return str(error)
+
+
 def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
     """Checks, baseline and layer scan, then each recipe is built and measured. Returns the eval warnings."""
     work_dir: Path = args.work_dir
@@ -147,8 +155,6 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                 work_dir,
                 calibration_cache=cache_path,
             )
-            # A layer whose images could not be read scores 0.0 like any failed layer.
-            prepared.eval_samples.check_unchanged()
         unquantizable_op = check_unquantizable_op(model_path)
 
         if not recipes:
@@ -199,10 +205,12 @@ def scan(args: argparse.Namespace, agent: Agent) -> list[str]:
                         "accuracy_drop": baseline_acc - accuracy,
                     }
             except Exception as exc:
+                # Not the candidate's fault, so it is not saved as that candidate's result.
+                if isinstance(exc, DatasetReadError) or is_out_of_memory(exc):
+                    raise
                 logger.exception("Candidate %s failed", recipe)
                 _discard(out_path)
                 result = {"status": "failed", "reason": str(exc)}
-            prepared.eval_samples.check_unchanged()
             agent.ask("candidate", recipe=recipe, **result)
 
         return prepared.eval_warnings
@@ -257,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:
             logger.exception("Scan failed")
             with contextlib.suppress(OSError):
-                agent.tell("error", reason=str(exc))
+                agent.tell("error", reason=error_reason(exc))
             return 1
         else:
             with contextlib.suppress(OSError):

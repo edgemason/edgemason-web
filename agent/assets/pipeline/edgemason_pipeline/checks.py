@@ -27,7 +27,7 @@ def _validate_onnx_file(path: Path) -> None:
         ) from exc
 
 
-def _a_few(names: set[str]) -> str:
+def _a_few_folders(names: set[str]) -> str:
     """The first five folder names: a dataset can have thousands."""
     more = ", ..." if len(names) > 5 else ""
     return ", ".join(sort_class_names(names)[:5]) + more
@@ -35,7 +35,7 @@ def _a_few(names: set[str]) -> str:
 
 def _missing_classes(split: str, missing: set[str]) -> str:
     text = f"{len(missing)} missing from {split}/"
-    return f"{text} ({_a_few(missing)})" if missing else text
+    return f"{text} ({_a_few_folders(missing)})" if missing else text
 
 
 def _validate_dataset_zip(path: Path) -> None:
@@ -78,7 +78,7 @@ def _validate_dataset_zip(path: Path) -> None:
                 eval_entries.append((info.filename, info))
 
         if "calibration" not in top_dirs or "eval" not in top_dirs or not cal_classes or not eval_classes:
-            found = _a_few(top_dirs) if top_dirs else "none"
+            found = _a_few_folders(top_dirs) if top_dirs else "none"
             raise CheckError(
                 f"Dataset ZIP is missing a required split folder: expected calibration/ and eval/ with class subfolders at the top level, found [{found}]."
             )
