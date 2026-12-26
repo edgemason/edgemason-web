@@ -69,6 +69,12 @@ jobs:
 
       - uses: jdx/mise-action@v5
 
+      # The link registration tests open a link with xdg-open and gio.
+      - name: Install link opening tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xdg-utils libglib2.0-bin
+
       - name: Vet agent
         run: mise run vet
 
