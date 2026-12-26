@@ -103,6 +103,7 @@ func runScan(args []string, stdout, stderr io.Writer, deps scanDeps) (int, error
 	if flags.NArg() != 1 {
 		return 2, &usageError{msg: "scan needs exactly one link"}
 	}
+	deps.dialogs = boundedDialogs{deps.dialogs}
 	r := &scanRun{deps: deps, stdout: stdout, stderr: stderr, approve: *approve}
 	for _, f := range []struct {
 		from string

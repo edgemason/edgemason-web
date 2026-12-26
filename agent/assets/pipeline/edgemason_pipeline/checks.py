@@ -6,6 +6,8 @@ import zipfile
 
 import onnx
 
+from edgemason_pipeline.dataset import sort_class_names
+
 
 class CheckError(Exception):
     pass
@@ -23,6 +25,17 @@ def _validate_onnx_file(path: Path) -> None:
         raise CheckError(
             f"The uploaded model file ('{path.name}') is not a valid ONNX model and could not be loaded: {exc}"
         ) from exc
+
+
+def _a_few(names: set[str]) -> str:
+    """The first five folder names: a dataset can have thousands."""
+    more = ", ..." if len(names) > 5 else ""
+    return ", ".join(sort_class_names(names)[:5]) + more
+
+
+def _missing_classes(split: str, missing: set[str]) -> str:
+    text = f"{len(missing)} missing from {split}/"
+    return f"{text} ({_a_few(missing)})" if missing else text
 
 
 def _validate_dataset_zip(path: Path) -> None:
@@ -65,16 +78,16 @@ def _validate_dataset_zip(path: Path) -> None:
                 eval_entries.append((info.filename, info))
 
         if "calibration" not in top_dirs or "eval" not in top_dirs or not cal_classes or not eval_classes:
-            found = ", ".join(sorted(top_dirs)) if top_dirs else "none"
+            found = _a_few(top_dirs) if top_dirs else "none"
             raise CheckError(
                 f"Dataset ZIP is missing a required split folder: expected calibration/ and eval/ with class subfolders at the top level, found [{found}]."
             )
 
         if cal_classes != eval_classes:
-            cal_str = ",".join(sorted(cal_classes))
-            eval_str = ",".join(sorted(eval_classes))
             raise CheckError(
-                f"Dataset class folders do not match between calibration/ and eval/: calibration classes: [{cal_str}]; eval classes: [{eval_str}]."
+                "Dataset class folders do not match between calibration/ and eval/: "
+                f"{_missing_classes('calibration', eval_classes - cal_classes)}; "
+                f"{_missing_classes('eval', cal_classes - eval_classes)}."
             )
 
         if cal_count < 100:

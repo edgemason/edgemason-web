@@ -4,8 +4,11 @@ package linkreg
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
@@ -52,10 +55,14 @@ func registerLinux(ctx context.Context, exe string, run pysetup.CmdRunner) error
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	command, err := execLine(exe)
+	if err != nil {
+		return err
+	}
 	entry := "[Desktop Entry]\n" +
 		"Type=Application\n" +
 		"Name=EdgeMason\n" +
-		"Exec=" + execArg(exe) + " scan %u\n" +
+		"Exec=" + command + "\n" +
 		"Terminal=false\n" +
 		"NoDisplay=true\n" +
 		"MimeType=x-scheme-handler/" + scheme + ";\n"
@@ -71,13 +78,41 @@ func registerLinux(ctx context.Context, exe string, run pysetup.CmdRunner) error
 	return nil
 }
 
-// execArg writes a path as one argument of a desktop file's Exec line. A plain
-// path stays unquoted, because xdg-open without a desktop does not unquote.
-func execArg(path string) string {
-	path = strings.ReplaceAll(path, "%", "%%")
-	if !strings.ContainsAny(path, " \t\n\"'\\><~|&;$*?#()`") {
-		return path
+// Characters that stop a path from being written as it is in an Exec line.
+const special = " \t\n\"'\\><~|&;$*?#()`%="
+
+// execLine is the Exec value that runs "<exe> scan <link>".
+//
+// Two programs read it differently. gio and the desktops follow the Desktop
+// Entry specification and need a path with a space to be quoted. xdg-open
+// without a desktop takes the first word as the program and does not unquote.
+// So such a path is not written at all: sh gets it in base64, in a script with
+// no space, quote or backslash, which both read as one word.
+//
+// KDE runs a line with "$" in it through a second shell, which would break the
+// script. It reads quotes properly, so it gets the quoted form.
+func execLine(exe string) (string, error) {
+	switch {
+	case !strings.ContainsAny(exe, special):
+		return exe + " scan %u", nil
+	case slices.Contains(strings.Split(os.Getenv("XDG_CURRENT_DESKTOP"), ":"), "KDE"):
+		return quotedArg(exe) + " scan %u", nil
 	}
+	// The script splits its last line at this character, so it must be in
+	// neither the path nor the link.
+	for _, separator := range ",^!@+" {
+		if !strings.ContainsRune(exe, separator) {
+			return "sh -c p=$(echo${IFS}" + base64.StdEncoding.EncodeToString([]byte(exe)) +
+				"|base64${IFS}-d);IFS=" + string(separator) + ";set${IFS}-f;" +
+				"exec${IFS}$p${IFS}$0${IFS}$1 scan %u", nil
+		}
+	}
+	return "", fmt.Errorf("%s has too many special characters; move the agent to a simpler folder", exe)
+}
+
+// quotedArg quotes a path as the Desktop Entry specification asks.
+func quotedArg(path string) string {
+	path = strings.ReplaceAll(path, "%", "%%")
 	quoted := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "`", "\\`", `$`, `\$`).Replace(path)
 	// The file format then reads backslashes once more.
 	return `"` + strings.ReplaceAll(quoted, `\`, `\\`) + `"`
