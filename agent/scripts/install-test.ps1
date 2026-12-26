@@ -76,13 +76,19 @@ $log = "$dist\requests.log"
 $record = Start-Process python -PassThru -WindowStyle Hidden `
     -ArgumentList "`"$repo\agent\scripts\recordserver.py`"", "`"$log`""
 try {
-    Start-Sleep -Seconds 3
-    Start-Process $url
+    # A link opened before the server listens gets no answer, and the agent does
+    # not ask again.
     foreach ($second in 1..60) {
         if (Test-Path $log) { break }
         Start-Sleep -Seconds 1
     }
-    if (-not (Test-Path $log)) { throw 'the agent did not reach the server within 60 s' }
+    if (-not (Test-Path $log)) { throw 'the recording server is not listening after 60 s' }
+    Start-Process $url
+    foreach ($second in 1..60) {
+        if ((Get-Item $log).Length -gt 0) { break }
+        Start-Sleep -Seconds 1
+    }
+    if ((Get-Item $log).Length -eq 0) { throw 'the agent did not reach the server within 60 s' }
     Get-Content $log
     if (@(Get-Content $log)[0] -cne 'GET /api/v1/agent/jobs/42 Bearer st_AbC-123_xyz') { throw 'wrong request' }
 }

@@ -1,12 +1,14 @@
 """The EdgeMason server of the install tests: it records who asked for what, one
 request per line, and refuses everything as a dead link.
 
+The log file appears, empty, once the server is listening.
+
 Usage: recordserver.py <log file>
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 import sys
-import time
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -18,7 +20,13 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-print(f"recordserver: starting at {time.time():.1f}", file=sys.stderr, flush=True)
-server = ThreadingHTTPServer(("127.0.0.1", 8000), Handler)
-print(f"recordserver: listening at {time.time():.1f}", file=sys.stderr, flush=True)
+class Server(ThreadingHTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer also looks up this computer's name here, which took 35 s on
+        # a macOS 26 runner. Nothing needs the name.
+        TCPServer.server_bind(self)
+
+
+server = Server(("127.0.0.1", 8000), Handler)
+open(sys.argv[1], "a", encoding="utf-8").close()
 server.serve_forever()

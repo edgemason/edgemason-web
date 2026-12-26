@@ -92,27 +92,23 @@ rm -f "$log"
 python3 "$repo/agent/scripts/recordserver.py" "$log" &
 record=$!
 trap 'kill "$server" "$record"; pkill -f "$agent scan" || true' EXIT
-sleep 2
+# A link opened before the server listens gets no answer, and the agent does not
+# ask again.
+for _ in $(seq 1 60); do
+  [ -e "$log" ] && break
+  sleep 1
+done
+[ -e "$log" ] || { echo "FAIL: the recording server is not listening after 60 s" >&2; exit 1; }
 url="edgemason-agent://scan?job=42&token=st_AbC-123_xyz"
-diagnose() {
-  echo "--- $1 at $(date +%s)"
-  lsof -nP -iTCP:8000 || true
-  ps -axo pid,ppid,etime,command | grep -Ei 'edgemason|recordserver|osascript|applet' | grep -v grep || true
-}
-diagnose "before the link"
 if [ "$os" = darwin ]; then open "$url"; else xdg-open "$url"; fi
 for _ in $(seq 1 60); do
   [ -s "$log" ] && break
   sleep 1
 done
 if [ ! -s "$log" ]; then
-  diagnose "no request after 60 s"
-  echo "--- the agent run from this shell"
-  "$agent" scan "$url" &
-  direct=$!
-  sleep 20
-  diagnose "20 s later"
-  kill "$direct" 2>/dev/null || true
+  echo "FAIL: no request within 60 s of opening the link" >&2
+  lsof -nP -iTCP:8000 >&2 || true
+  ps -axo pid,ppid,etime,command | grep -Ei 'edgemason|recordserver|osascript' >&2 || true
 fi
 cat "$log"
 grep -qx "GET /api/v1/agent/jobs/42 Bearer st_AbC-123_xyz" "$log"
