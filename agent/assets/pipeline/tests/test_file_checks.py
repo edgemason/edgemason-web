@@ -95,6 +95,17 @@ def test_many_missing_classes_are_counted_with_a_few_examples_in_numeric_order(t
     )
 
 
+def test_many_top_folders_are_not_all_listed(tmp_path: Path) -> None:
+    entries = {f"{name}/a.png": b"x" for name in range(1000)}
+
+    reason = error_of(tmp_path, dataset=make_zip(tmp_path / "ds.zip", entries))
+
+    assert reason == (
+        "Dataset ZIP is missing a required split folder: expected calibration/ and eval/ "
+        "with class subfolders at the top level, found [0, 1, 2, 3, 4, ...]."
+    )
+
+
 def test_check_only_reports_a_problem_without_starting(tmp_path: Path) -> None:
     dataset = make_zip(tmp_path / "ds.zip", calibration(1))
 
