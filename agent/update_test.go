@@ -512,3 +512,59 @@ func TestASecondLinkDuringAnUpdateHandsItsTokenOn(t *testing.T) {
 
 	c.ranOn(newVersion, out, err)
 }
+
+// Models from two versions must never meet in one test, so without the version
+// that started it a test with work done cannot go on.
+func TestAResumedTestWithoutItsVersionStops(t *testing.T) {
+	for name, spoil := range map[string]func(c *computer, kept string){
+		"the copy is gone": func(c *computer, kept string) {
+			if err := os.Remove(kept); err != nil {
+				c.t.Fatal(err)
+			}
+		},
+		"the copy does not run": func(c *computer, kept string) {
+			c.file(kept, "not a program")
+		},
+		"the copy is another version": func(c *computer, kept string) {
+			c.copy(builds.newer, kept)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newComputer(t)
+			c.interrupt()
+			c.copy(builds.newer, c.installed)
+			spoil(c, c.data("versions", doctor.AgentVersion, exeName("edgemason-agent")))
+
+			c.stops(c.installed)
+		})
+	}
+	// A build that was not installed hands nothing on to the kept copy.
+	t.Run("another build that was not installed", func(t *testing.T) {
+		c := newComputer(t)
+		c.interrupt()
+		checkout := filepath.Join(t.TempDir(), exeName("edgemason-agent"))
+		c.copy(builds.newer, checkout)
+
+		c.stops(checkout)
+	})
+}
+
+// stops checks that the agent at exe refuses the interrupted test and says what
+// to do, without sending anything.
+func (c *computer) stops(exe string) {
+	c.t.Helper()
+	c.calls = nil
+
+	out, err := c.scan(exe)
+
+	told := "this test was started with EdgeMason " + doctor.AgentVersion +
+		", which cannot run on this computer now; cancel the test and create a new one"
+	if err == nil || !strings.Contains(out, told) {
+		c.t.Fatalf("not stopped: %v: %s", err, out)
+	}
+	for _, call := range c.calls {
+		if !strings.HasPrefix(call, http.MethodGet+" ") {
+			c.t.Errorf("sent %s: %s", call, out)
+		}
+	}
+}
