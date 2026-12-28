@@ -46,33 +46,55 @@ func runSetupScan(args []string, stdout, stderr io.Writer, deps setupScanDeps) (
 	flags := flag.NewFlagSet("setup-scan", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	raw := flags.String("server", "", "address of the EdgeMason server")
+	prepare := flags.Bool("prepare", false, "only prepare this version's Python, as an update does")
 	if err := flags.Parse(args); err != nil {
 		return 2, &usageError{msg: err.Error()}
 	}
 	if flags.NArg() != 0 {
 		return 2, &usageError{msg: fmt.Sprintf("unexpected arguments: %v", flags.Args())}
 	}
-	server, err := parseServerURL(*raw)
-	if err != nil {
-		return 2, &usageError{msg: err.Error()}
+	var server string
+	if !*prepare {
+		var err error
+		if server, err = parseServerURL(*raw); err != nil {
+			return 2, &usageError{msg: err.Error()}
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), setupScanTimeout)
 	defer cancel()
-	if err := setUpScan(ctx, server, stdout, deps); err != nil {
+	setUp := func() error { return setUpScan(ctx, server, stdout, deps) }
+	if *prepare {
+		setUp = func() error { return prepareVersion(ctx, stdout, deps) }
+	}
+	if err := setUp(); err != nil {
 		fmt.Fprintf(stderr, "setup-scan failed: %v\n", err)
 		return 1, nil
 	}
+	if *prepare {
+		return 0, nil
+	}
 	fmt.Fprintf(stdout, "This computer is ready. Start a test on the website of %s.\n", server)
 	return 0, nil
+}
+
+// prepareVersion sets up everything that belongs to this agent's version.
+func prepareVersion(ctx context.Context, stdout io.Writer, deps setupScanDeps) error {
+	fmt.Fprintln(stdout, "Preparing Python. This can take a few minutes.")
+	if err := pysetup.EnsurePipelineEnv(ctx, deps.goos, deps.command); err != nil {
+		return err
+	}
+	if err := pysetup.KeepAgent(deps.goos); err != nil {
+		return fmt.Errorf("keep a copy of the agent: %w", err)
+	}
+	return nil
 }
 
 func setUpScan(ctx context.Context, server string, stdout io.Writer, deps setupScanDeps) error {
 	if err := saveScanServer(deps.goos, server); err != nil {
 		return fmt.Errorf("save the server address: %w", err)
 	}
-	fmt.Fprintln(stdout, "Preparing Python. This can take a few minutes.")
-	if err := pysetup.EnsurePipelineEnv(ctx, deps.goos, deps.command); err != nil {
+	if err := prepareVersion(ctx, stdout, deps); err != nil {
 		return err
 	}
 	exe, err := deps.exe()

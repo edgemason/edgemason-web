@@ -1,8 +1,13 @@
 package doctor
 
+// AgentVersion is a variable only so that tests of the self-update can build a
+// newer agent with -ldflags.
+var (
+	AgentVersion = "0.1.0"
+)
+
 const (
 	SchemaVersion = 1
-	AgentVersion  = "0.1.0"
 	// VersionHeader is how requests to the server name AgentVersion.
 	VersionHeader = "EdgeMason-Agent-Version"
 )

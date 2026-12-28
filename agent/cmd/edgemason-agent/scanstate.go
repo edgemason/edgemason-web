@@ -33,6 +33,8 @@ func (f fileID) is(path string) bool {
 
 // scanState is state.json, from which a later launch carries on.
 type scanState struct {
+	// The agent that builds this test's models, and finishes it.
+	AgentVersion     string          `json:"agent_version,omitempty"`
 	Model            fileID          `json:"model"`
 	Dataset          fileID          `json:"dataset"`
 	BaselineAccuracy *float64        `json:"baseline_accuracy,omitempty"`
@@ -67,6 +69,14 @@ func loadState(dir string) (*scanState, error) {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	return s, nil
+}
+
+// hasResults reports whether anything has been made from the chosen files.
+func (s *scanState) hasResults() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.BaselineAccuracy != nil || s.Ranking != nil || len(s.Candidates) > 0 ||
+		s.InputsBuilt || s.InputsUploaded
 }
 
 // update changes the state and saves it.

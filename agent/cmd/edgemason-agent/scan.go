@@ -19,7 +19,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
+	"github.com/MayankDew08/edgemason-web/agent/internal/selfupdate"
+	"github.com/MayankDew08/edgemason-web/agent/internal/signing"
 )
 
 const (
@@ -30,7 +33,10 @@ const (
 )
 
 type scanDeps struct {
-	goos     string
+	goos string
+	// The running program; it updates itself only if the installer put it there.
+	exe      string
+	release  selfupdate.Release
 	dialogs  dialogs
 	driver   pipelineDriver
 	dataDir  string // job folders go in its "jobs" folder
@@ -48,8 +54,16 @@ func defaultScanDeps() (scanDeps, error) {
 	if err != nil {
 		return scanDeps{}, err
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return scanDeps{}, err
+	}
 	return scanDeps{
-		goos:      runtime.GOOS,
+		goos: runtime.GOOS,
+		exe:  exe,
+		release: selfupdate.Release{
+			URL: releaseURL, PublicKey: signing.PublicKey, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		},
 		dialogs:   newDialogs(runtime.GOOS),
 		driver:    installedDriver(runtime.GOOS),
 		dataDir:   data,
@@ -77,8 +91,9 @@ type scanRun struct {
 	api     *scanAPI
 	job     scanJob
 	stdout  io.Writer
-	name    string     // of this test's folder and lock
-	state   *scanState // nil until this test has been started here
+	name    string         // of this test's folder and lock
+	state   *scanState     // nil until this test has been started here
+	windows sync.WaitGroup // messages left open while the test runs
 }
 
 // tell shows a message. With both files on the command line nobody is expected
@@ -86,10 +101,12 @@ type scanRun struct {
 func (r *scanRun) tell(format string, args ...any) {
 	text := fmt.Sprintf(format, args...)
 	fmt.Fprintln(r.stderr, text)
-	if r.given.model == "" || r.given.dataset == "" {
+	if r.attended() {
 		r.deps.dialogs.show(windowTitle, text)
 	}
 }
+
+func (r *scanRun) attended() bool { return r.given.model == "" || r.given.dataset == "" }
 
 func runScan(args []string, stdout, stderr io.Writer, deps scanDeps) (int, error) {
 	flags := flag.NewFlagSet("scan", flag.ContinueOnError)
@@ -118,7 +135,14 @@ func runScan(args []string, stdout, stderr io.Writer, deps scanDeps) (int, error
 		}
 		*f.to = abs
 	}
+	// Messages left open stay until the user has closed them.
+	defer r.windows.Wait()
 	if err := r.perform(context.Background(), flags.Arg(0)); err != nil {
+		var next *handOff
+		if errors.As(err, &next) {
+			// This test's locks are released by now, for the other agent to take.
+			return r.continueIn(next.agent, args[:len(args)-1])
+		}
 		if errors.Is(err, errDialogCanceled) {
 			fmt.Fprintln(stderr, "Nothing was uploaded.")
 		} else {
@@ -190,6 +214,9 @@ func (r *scanRun) perform(ctx context.Context, rawLink string) error {
 		files, err := r.savedFiles()
 		if err != nil {
 			return err
+		}
+		if kept := r.startedWith(); kept != "" {
+			return &handOff{kept}
 		}
 		if r.state == nil {
 			if files, err = r.chooseFiles(ctx); err != nil {
@@ -586,6 +613,16 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}()
 	defer func() { stopCheckIn(); checkIns.Wait() }()
 
+	stopped := func(err error) error {
+		switch {
+		case errors.Is(err, errJobNotActive):
+			removeJobDir(dir)
+			return errJobNotActive
+		case errors.Is(err, errBadToken):
+			return fmt.Errorf("%w; %s", err, startAgain)
+		}
+		return err
+	}
 	release, err := r.takeTurn(ctx, func() {
 		fmt.Fprintln(r.stdout, "Another test is running on this computer. Waiting for it to finish.")
 		mu.Lock()
@@ -593,16 +630,22 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		mu.Unlock()
 		report()
 	})
-	switch {
-	case errors.Is(err, errJobNotActive):
-		removeJobDir(dir)
-		return errJobNotActive
-	case errors.Is(err, errBadToken):
-		return fmt.Errorf("%w; %s", err, startAgain)
-	case err != nil:
-		return err
+	if err != nil {
+		return stopped(err)
 	}
 	defer release()
+	// Only now, holding the lock, is no other test using what an update changes.
+	if !r.workDone() {
+		if next := r.update(ctx); next != "" {
+			return &handOff{next}
+		}
+		if cause := context.Cause(ctx); cause != nil {
+			return stopped(cause)
+		}
+		if err := r.state.update(func() { r.state.AgentVersion = doctor.AgentVersion }); err != nil {
+			return err
+		}
+	}
 	mu.Lock()
 	step = "validating"
 	mu.Unlock()

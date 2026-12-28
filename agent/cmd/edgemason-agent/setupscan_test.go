@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
 
 type ranCommand struct {
@@ -163,6 +165,7 @@ func TestSetupScanBuildsThePipelineEnvironment(t *testing.T) {
 			if goos == "windows" {
 				data = []string{"AppData", "Local", "edgemason"}
 			}
+			data = append(data, "versions", doctor.AgentVersion)
 			dir := filepath.Join(append([]string{c.home}, data...)...)
 
 			c.file(append(data, "pipeline", "uv.lock")...)
@@ -172,7 +175,7 @@ func TestSetupScanBuildsThePipelineEnvironment(t *testing.T) {
 			if !slices.Equal(sync.args, want) {
 				t.Errorf("uv %v, want %v", sync.args, want)
 			}
-			env := "UV_PROJECT_ENVIRONMENT=" + filepath.Join(dir, "pipeline-venv")
+			env := "UV_PROJECT_ENVIRONMENT=" + filepath.Join(dir, "venv")
 			if !slices.Contains(sync.env, env) {
 				t.Errorf("env = %v, want %s", sync.env, env)
 			}
