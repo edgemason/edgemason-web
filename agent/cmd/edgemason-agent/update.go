@@ -46,26 +46,29 @@ func (u updater) runAgent(agent string, args []string) (int, error) {
 	return 0, err
 }
 
-// kept returns the copy of the agent of another version, to finish a test that
-// version started, or "" if this one should carry on.
-func (u updater) kept(version string) string {
-	if version == "" || version == doctor.AgentVersion || !selfupdate.IsInstalled(u.goos, u.exe) {
-		return ""
+// keptAgent returns the copy of the agent that has to finish a test of another
+// version, or "" if this one carries on. A test is never finished by a version
+// other than the one that started it.
+func (u updater) keptAgent(ctx context.Context, version string) (string, error) {
+	if version == "" || version == doctor.AgentVersion {
+		return "", nil
 	}
-	path, err := pysetup.KeptAgent(u.goos, version)
-	if err != nil {
-		return ""
+	if selfupdate.IsInstalled(u.goos, u.exe) {
+		if path, err := pysetup.KeptAgent(u.goos, version); err == nil {
+			// Running it also finds a copy that is gone or broken.
+			if got, err := selfupdate.Version(ctx, path); err == nil && got == version {
+				return path, nil
+			}
+		}
 	}
-	if _, err := os.Stat(path); err != nil {
-		return ""
-	}
-	return path
+	return "", fmt.Errorf("this test was started with EdgeMason %s, which cannot run on this computer now;"+
+		" cancel the test and create a new one", version)
 }
 
-// to installs release version if it is newer than this agent, and returns the
+// updateTo installs release version if it is newer than this agent, and returns the
 // agent that should run the test instead; "" means this one. used are the
 // versions whose copies must stay.
-func (u updater) to(ctx context.Context, version string, used []string) (string, error) {
+func (u updater) updateTo(ctx context.Context, version string, used []string) (string, error) {
 	if !selfupdate.Older(doctor.AgentVersion, version) || !selfupdate.IsInstalled(u.goos, u.exe) {
 		return "", nil
 	}

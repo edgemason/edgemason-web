@@ -217,7 +217,11 @@ func (r *scanRun) perform(ctx context.Context, rawLink string) error {
 		}
 		if r.state != nil && r.workDone() {
 			// Its models come from one version, so that one finishes it.
-			if kept := r.updater().kept(r.state.AgentVersion); kept != "" {
+			kept, err := r.updater().keptAgent(ctx, r.state.AgentVersion)
+			if err != nil {
+				return err
+			}
+			if kept != "" {
 				return &handOff{kept}
 			}
 		}
@@ -639,7 +643,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	defer release()
 	// Only now, holding the lock, is no other test using what an update changes.
 	if !r.workDone() {
-		next, err := r.updater().to(ctx, r.job.ExpectedAgentVersion, r.startedVersions())
+		next, err := r.updater().updateTo(ctx, r.job.ExpectedAgentVersion, r.startedVersions())
 		if next != "" {
 			return &handOff{next}
 		}
