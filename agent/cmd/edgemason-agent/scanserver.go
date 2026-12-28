@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/agentfile"
 )
 
 // The server that prepares tests with this computer. It has its own file, apart
@@ -57,7 +59,7 @@ func saveScanServer(goos, server string) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomically(path, append(data, '\n'))
+	return agentfile.WriteAtomically(path, append(data, '\n'), 0o600)
 }
 
 // loadScanServer returns the address setup-scan saved.

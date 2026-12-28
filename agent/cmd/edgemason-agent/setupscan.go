@@ -53,26 +53,24 @@ func runSetupScan(args []string, stdout, stderr io.Writer, deps setupScanDeps) (
 	if flags.NArg() != 0 {
 		return 2, &usageError{msg: fmt.Sprintf("unexpected arguments: %v", flags.Args())}
 	}
-	var server string
-	if !*prepare {
-		var err error
-		if server, err = parseServerURL(*raw); err != nil {
-			return 2, &usageError{msg: err.Error()}
-		}
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), setupScanTimeout)
 	defer cancel()
-	setUp := func() error { return setUpScan(ctx, server, stdout, deps) }
-	if *prepare {
-		setUp = func() error { return prepareVersion(ctx, stdout, deps) }
-	}
-	if err := setUp(); err != nil {
+	failed := func(err error) (int, error) {
 		fmt.Fprintf(stderr, "setup-scan failed: %v\n", err)
 		return 1, nil
 	}
 	if *prepare {
+		if err := prepareVersion(ctx, stdout, deps); err != nil {
+			return failed(err)
+		}
 		return 0, nil
+	}
+	server, err := parseServerURL(*raw)
+	if err != nil {
+		return 2, &usageError{msg: err.Error()}
+	}
+	if err := setUpScan(ctx, server, stdout, deps); err != nil {
+		return failed(err)
 	}
 	fmt.Fprintf(stdout, "This computer is ready. Start a test on the website of %s.\n", server)
 	return 0, nil

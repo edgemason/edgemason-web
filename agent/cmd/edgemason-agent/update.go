@@ -26,11 +26,18 @@ type handOff struct{ agent string }
 
 func (h *handOff) Error() string { return "the test goes on in " + h.agent }
 
+// installation is the running agent and where newer ones come from.
+type installation struct {
+	goos string
+	// The running program; it updates itself only if the installer put it there.
+	exe     string
+	release selfupdate.Release
+}
+
 // updater moves this computer's agent between versions. Only the agent the
 // installer put in place does so.
 type updater struct {
-	goos, exe      string
-	release        selfupdate.Release
+	installation
 	stdout, stderr io.Writer
 }
 

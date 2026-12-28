@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MayankDew08/edgemason-web/agent/internal/agentfile"
 	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
 	"github.com/MayankDew08/edgemason-web/agent/internal/selfupdate"
@@ -33,10 +34,7 @@ const (
 )
 
 type scanDeps struct {
-	goos string
-	// The running program; it updates itself only if the installer put it there.
-	exe      string
-	release  selfupdate.Release
+	installation
 	dialogs  dialogs
 	driver   pipelineDriver
 	dataDir  string // job folders go in its "jobs" folder
@@ -59,10 +57,12 @@ func defaultScanDeps() (scanDeps, error) {
 		return scanDeps{}, err
 	}
 	return scanDeps{
-		goos: runtime.GOOS,
-		exe:  exe,
-		release: selfupdate.Release{
-			URL: releaseURL, PublicKey: signing.PublicKey, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		installation: installation{
+			goos: runtime.GOOS,
+			exe:  exe,
+			release: selfupdate.Release{
+				URL: releaseURL, PublicKey: signing.PublicKey, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+			},
 		},
 		dialogs:   newDialogs(runtime.GOOS),
 		driver:    installedDriver(runtime.GOOS),
@@ -349,7 +349,7 @@ func (r *scanRun) approveAccount() error {
 	if err != nil {
 		return err
 	}
-	return writeAtomically(path, data)
+	return agentfile.WriteAtomically(path, data, 0o600)
 }
 
 // chooseFiles returns files that pass the checks, asking for those the command
@@ -417,7 +417,7 @@ func (r *scanRun) resumeArgs(dir string, build []string) ([]string, error) {
 	}
 	if r.state.Ranking != nil {
 		path := filepath.Join(dir, "ranking.json")
-		if err := writeAtomically(path, r.state.Ranking); err != nil {
+		if err := agentfile.WriteAtomically(path, r.state.Ranking, 0o600); err != nil {
 			return nil, err
 		}
 		args = append(args, "--ranking-file", path)
@@ -465,7 +465,7 @@ func (r *scanRun) saveToken() error {
 	if err := os.MkdirAll(r.jobDir(), 0o700); err != nil {
 		return err
 	}
-	return writeAtomically(r.tokenFile(), []byte(r.link.token))
+	return agentfile.WriteAtomically(r.tokenFile(), []byte(r.link.token), 0o600)
 }
 
 // openJobFolder creates this test's folder.
@@ -788,7 +788,7 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 }
 
 func (r *scanRun) updater() updater {
-	return updater{goos: r.deps.goos, exe: r.deps.exe, release: r.deps.release, stdout: r.stdout, stderr: r.stderr}
+	return updater{installation: r.deps.installation, stdout: r.stdout, stderr: r.stderr}
 }
 
 // continueIn runs the scan again with another agent, and ends with its result.

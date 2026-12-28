@@ -231,16 +231,16 @@ func (s *scanner) deps() scanDeps {
 		driver = s.broken
 	}
 	return scanDeps{
-		goos:      "linux",
-		dialogs:   s.dialogs,
-		driver:    driver,
-		dataDir:   s.data,
-		client:    newScanHTTPClient(),
-		checkIn:   s.checkIn,
-		stall:     time.Minute,
-		lockPoll:  10 * time.Millisecond,
-		retryWait: time.Millisecond,
-		tokenWait: 100 * time.Millisecond,
+		installation: installation{goos: "linux"},
+		dialogs:      s.dialogs,
+		driver:       driver,
+		dataDir:      s.data,
+		client:       newScanHTTPClient(),
+		checkIn:      s.checkIn,
+		stall:        time.Minute,
+		lockPoll:     10 * time.Millisecond,
+		retryWait:    time.Millisecond,
+		tokenWait:    100 * time.Millisecond,
 	}
 }
 

@@ -60,7 +60,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 		deps := scanDeps{
-			goos: "linux", dialogs: &fakeDialogs{}, driver: agent.Driver.command,
+			installation: installation{goos: "linux"}, dialogs: &fakeDialogs{}, driver: agent.Driver.command,
 			dataDir: agent.Data, client: newScanHTTPClient(),
 			checkIn: 20 * time.Millisecond, stall: time.Minute, lockPoll: 10 * time.Millisecond,
 			retryWait: time.Millisecond, tokenWait: 100 * time.Millisecond,

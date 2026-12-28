@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/agentfile"
 )
 
 // fileID tells whether a chosen file is still the one the test started with.
@@ -88,7 +90,7 @@ func (s *scanState) update(change func()) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomically(s.path, data)
+	return agentfile.WriteAtomically(s.path, data, 0o600)
 }
 
 // result is what was built for a recipe and can still be delivered.

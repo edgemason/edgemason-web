@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MayankDew08/edgemason-web/agent/internal/agentfile"
 	"github.com/MayankDew08/edgemason-web/agent/internal/signing"
 )
 
@@ -69,13 +70,13 @@ func InstalledPath(goos string) (string, error) {
 		if local == "" {
 			return "", errors.New("LOCALAPPDATA is not set")
 		}
-		return filepath.Join(local, "EdgeMason", "edgemason-agent.exe"), nil
+		return filepath.Join(local, "EdgeMason", agentfile.Name(goos)), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "bin", "edgemason-agent"), nil
+	return filepath.Join(home, ".local", "bin", agentfile.Name(goos)), nil
 }
 
 // IsInstalled reports whether exe, the running program, is the installed one. A

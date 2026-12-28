@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/agentfile"
 )
 
 const (
@@ -560,7 +562,7 @@ func TestARefusedTokenWaitsAMomentForTheNewerOne(t *testing.T) {
 		once.Do(func() {
 			s.server.accept(newToken)
 			file := filepath.Join(s.data, "jobs", s.jobFolders()[0], "token")
-			time.AfterFunc(30*time.Millisecond, func() { _ = writeAtomically(file, []byte(newToken)) })
+			time.AfterFunc(30*time.Millisecond, func() { _ = agentfile.WriteAtomically(file, []byte(newToken), 0o600) })
 		})
 	}
 
