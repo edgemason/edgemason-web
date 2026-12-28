@@ -1,0 +1,37 @@
+{
+  "description": "How an agent version is read and compared. The computer agent (agent/internal/selfupdate) and the server (server/app/agent_version.py) must both agree with every case.",
+  "comparisons": [
+    {"version": "0.0.9", "than": "0.1.0", "older": true},
+    {"version": "0.1.0", "than": "0.1.1", "older": true},
+    {"version": "0.1.9", "than": "0.1.10", "older": true},
+    {"version": "0.9.0", "than": "0.10.0", "older": true},
+    {"version": "99.0.0", "than": "100.0.0", "older": true},
+    {"version": "1.2.3", "than": "1.2.3.1", "older": true},
+    {"version": "0", "than": "0.1.0", "older": true},
+    {"version": "999999", "than": "999999.1", "older": true},
+    {"version": "0.1.0", "than": "0.1.0", "older": false},
+    {"version": "0.1", "than": "0.1.0", "older": false},
+    {"version": "0.1.0.0", "than": "0.1", "older": false},
+    {"version": "0.01.0", "than": "0.1.0", "older": false},
+    {"version": "0.1.1", "than": "0.1.0", "older": false},
+    {"version": "0.10.0", "than": "0.9.0", "older": false},
+    {"version": "1.0.0", "than": "0.99.99", "older": false}
+  ],
+  "not_versions": [
+    "",
+    "dev",
+    "v0.0.1",
+    "0.0.1-rc1",
+    "0.0.1 ",
+    " 0.0.1",
+    "0.0.1\n",
+    "0..1",
+    "0.1.",
+    ".1",
+    "-1.0",
+    "0.0.0.0.1",
+    "0000001",
+    "\u0660.0.1",
+    "0.0.1/../../evil"
+  ]
+}
