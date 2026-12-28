@@ -145,11 +145,15 @@ jobs:
 
       - uses: jdx/mise-action@v5
 
-      # Everything the release workflow does except publishing.
-      - name: Package a release for the current version
+      # Everything the release workflow and the signing do except GitHub itself,
+      # with a throwaway key.
+      - name: Package and sign a release for the current version
         run: |
+          mise exec -- bash agent/scripts/release-key.sh -replace "$RUNNER_TEMP/release.key"
           version=$(sed -n 's/.*AgentVersion *= *"\(.*\)".*/\1/p' agent/internal/doctor/facts.go)
           mise exec -- bash agent/scripts/package-release.sh "agent-v$version" agent/dist/release
+          (cd agent && mise exec -- go run ./cmd/releasetool sign "$RUNNER_TEMP/release.key" dist/release/SHA256SUMS)
+          (cd agent && mise exec -- go run ./cmd/releasetool verify dist/release/SHA256SUMS)
           cd agent/dist/release
           sha256sum --check SHA256SUMS
           ./edgemason-agent-linux-amd64 --version

@@ -11,6 +11,8 @@ coverage.*
 .env
 .env.*
 !.env.example
+# Release signing keys
+*.key
 
 # Artifacts
 artifacts/
