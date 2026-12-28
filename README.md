@@ -32,7 +32,7 @@ EdgeMason optimizes and benchmarks ONNX image classification models on real edge
 - `contracts/` — JSON Schema (`capability-report.v1.schema.json`) and verdict test cases (`verdict_cases.json`) shared between agent and server
 - `docker-compose.yml` — local PostgreSQL 16 service on host port `5433`
 - `mise.toml` — pinned toolchain (`go`, `python`, `uv`) and project tasks
-- `.github/workflows/ci.yml` — CI workflow for server, pipeline and agent tests, builds for every platform, and the install test; `agent-release.yml` publishes a release
+- `.github/workflows/ci.yml` — CI workflow for server, pipeline and agent tests, builds for every platform, and the install test; `agent-release.yml` drafts a release
 
 ## Prerequisites
 
@@ -187,9 +187,11 @@ The **Start a job** page shows the command with the server address filled in (`N
 
 The script checks the download's SHA-256, installs the agent (`~/.local/bin`, or `%LOCALAPPDATA%\EdgeMason` on Windows) and runs `edgemason-agent setup-scan`. That saves the server address, prepares a Python environment (installing `uv` if needed; this downloads ONNX Runtime and can take a few minutes) and registers `edgemason-agent://` links. Run the same command again to upgrade or to change the server.
 
+The first installation relies on HTTPS and that checksum only: the script doesn't check the [release signature](#publishing-a-release), so it trusts what GitHub serves.
+
 On Linux, file windows need `zenity`, `matedialog`, `qarma` or `kdialog`.
 
-These commands work only once a release exists. To publish one, push a tag `agent-v<version>` that equals `AgentVersion` (`agent/internal/doctor/facts.go`). Without a release, build and set up by hand:
+These commands work only once a release exists ([Publishing a release](#publishing-a-release)). Without a release, build and set up by hand:
 
 ```bash
 bash agent/scripts/build.sh agent/dist linux-amd64    # or windows-amd64, darwin-arm64, linux-arm64
@@ -222,6 +224,35 @@ The layer scan uses all CPU cores but one, or fewer when there is not enough fre
 - `calibration/` must contain at least **100 images**.
 - No image may appear in both `calibration/` and `eval/` (checked by SHA-256).
 - Supported preprocessing modes (`preprocess_mode`): `zero_to_one`, `imagenet_meanstd`, `symmetric`, `caffe`, `raw_0_255`.
+
+## Publishing a Release
+
+Every release carries `SHA256SUMS` and `SHA256SUMS.sig`, an Ed25519 signature of it. The public key is built into the agent; the private key stays on your computer and never goes to GitHub, not even as an Actions secret, so taking over the GitHub account is not enough to sign a release. Run these commands on Linux, in the repository, with the `gh` CLI signed in.
+
+### Make the signing key (once)
+
+```bash
+mise exec -- bash agent/scripts/release-key.sh ~/edgemason-release.key
+```
+
+It writes the private key to that file (readable only by you, not encrypted) and the public key to `agent/internal/signing/key.go`. Commit and merge `key.go`. Until then, building a release fails.
+
+- **Keep it** outside the repository, as above. **Back it up** somewhere offline that isn't GitHub: a password manager or an encrypted USB stick.
+- **If it is lost:** installed agents can't accept a new release any more. Make a new key with `release-key.sh -replace <new file>`, commit, publish a release, and every user runs the install command again.
+- **If it leaks:** the same steps, without delay. Until a user has installed again, their agent still trusts the leaked key, and someone who also controls the GitHub account could sign a release it accepts.
+
+### Publish
+
+1. Raise `AgentVersion` (`agent/internal/doctor/facts.go`) and the copies of it in `agent/install.sh`, `agent/install.ps1`, `web/src/lib/agent.ts` and this README (a test checks they agree). Merge.
+2. Tag and push: `git tag agent-v<version> && git push origin agent-v<version>`. The release workflow leaves a **draft** with the binaries, the install scripts, `VERSION` and `SHA256SUMS`.
+3. With the tag checked out, sign the draft:
+   ```bash
+   mise exec -- bash agent/scripts/sign-release.sh agent-v<version> ~/edgemason-release.key
+   ```
+   It builds the release again from your checkout and signs only if the draft is byte for byte the same. It then adds `SHA256SUMS.sig`, downloads the draft again and verifies it.
+4. Only if it ends with "The signature verifies", publish: `gh release edit agent-v<version> --draft=false`.
+
+If the draft differs, don't publish it: either your checkout or Go version is not the tag's, or the files on GitHub were changed.
 
 ## What the Server Keeps
 
@@ -257,7 +288,8 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
 - "Your computer hasn't responded" can mean off, asleep or offline; the server can't tell which. The message is on the job page only, so if you closed the page you see it when you return.
 - A sleeping computer pauses the scan.
 - Accuracy numbers come from your own computer and are not rechecked. They only affect your own test.
-- The installers and binaries are not signed. Some antivirus programs may warn.
+- The installers and binaries have no Windows or macOS code signature. Some antivirus programs may warn.
+- The first installation is not checked against the release signature; it relies on HTTPS and the SHA-256 checksum.
 - On Linux with xdg-utils 1.1 (Ubuntu 24.04) and no full desktop environment, **Open EdgeMason** does nothing if your home folder has a space in its path.
 - A path with spaces or other special characters is quoted in the Windows (`"<path>" scan "%1"`) and macOS (`quoted form of`) link registrations. CI installs only into paths without spaces, so on those two systems this is checked by reading the code, not by running it.
 - Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch disk space on the host.
