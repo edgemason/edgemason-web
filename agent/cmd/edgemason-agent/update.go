@@ -29,8 +29,13 @@ func (h *handOff) Error() string { return "the test goes on in " + h.agent }
 // continueIn runs the scan again with another agent, and ends with its result.
 // flags are the arguments before the link.
 func (r *scanRun) continueIn(agent string, flags []string) (int, error) {
-	// The link carries the token that works now, which may be a newer one.
-	link := "edgemason-agent://scan?job=" + strconv.FormatInt(r.link.jobID, 10) + "&token=" + r.api.current()
+	// A second launch may have saved a newer token than this link's, and the
+	// other agent forgets saved ones, so its link has to carry it.
+	token := r.link.token
+	if data, err := os.ReadFile(r.tokenFile()); err == nil && scanTokenPattern.Match(data) {
+		token = string(data)
+	}
+	link := "edgemason-agent://scan?job=" + strconv.FormatInt(r.link.jobID, 10) + "&token=" + token
 	cmd := exec.Command(agent, append(append([]string{"scan"}, flags...), link)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.stdout, r.stderr
 	err := cmd.Run()

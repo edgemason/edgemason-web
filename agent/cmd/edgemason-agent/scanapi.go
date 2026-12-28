@@ -95,13 +95,6 @@ type scanAPI struct {
 	token string
 }
 
-// current is the token the server accepted last.
-func (a *scanAPI) current() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.token
-}
-
 // authorized makes a request, and once more if the token was refused and a
 // newer one has been saved meanwhile.
 func (a *scanAPI) authorized(ctx context.Context, send func(token string) error) error {
