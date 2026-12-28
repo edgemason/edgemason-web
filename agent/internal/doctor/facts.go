@@ -3,6 +3,8 @@ package doctor
 const (
 	SchemaVersion = 1
 	AgentVersion  = "0.1.0"
+	// VersionHeader is how requests to the server name AgentVersion.
+	VersionHeader = "EdgeMason-Agent-Version"
 )
 
 // Facts are the raw capability facts. Every unreadable fact is nil, never

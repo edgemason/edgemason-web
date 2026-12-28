@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
 
 var (
@@ -65,14 +67,16 @@ func newScanHTTPClient() *http.Client {
 }
 
 type scanJob struct {
-	AccountEmail   string   `json:"account_email"`
-	DeviceName     string   `json:"device_name"`
-	PreprocessMode string   `json:"preprocess_mode"`
-	RAMAvailableMB *float64 `json:"ram_available_mb"`
-	MaxModelBytes  int64    `json:"max_model_bytes"`
-	MaxInputsBytes int64    `json:"max_inputs_bytes"`
-	InputsUploaded bool     `json:"inputs_uploaded"`
-	Candidates     []struct {
+	AccountEmail string `json:"account_email"`
+	// The release the server expects this agent to be.
+	ExpectedAgentVersion string   `json:"expected_agent_version"`
+	DeviceName           string   `json:"device_name"`
+	PreprocessMode       string   `json:"preprocess_mode"`
+	RAMAvailableMB       *float64 `json:"ram_available_mb"`
+	MaxModelBytes        int64    `json:"max_model_bytes"`
+	MaxInputsBytes       int64    `json:"max_inputs_bytes"`
+	InputsUploaded       bool     `json:"inputs_uploaded"`
+	Candidates           []struct {
 		Recipe   string `json:"recipe"`
 		Status   string `json:"status"`
 		Uploaded bool   `json:"uploaded"`
@@ -164,6 +168,7 @@ func (a *scanAPI) request(ctx context.Context, token, method, path string, body 
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set(doctor.VersionHeader, doctor.AgentVersion)
 	return req, nil
 }
 

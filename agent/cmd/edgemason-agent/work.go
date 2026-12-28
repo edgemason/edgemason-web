@@ -208,6 +208,7 @@ func runWorkLoop(ctx context.Context, stdout, stderr io.Writer, deps workDeps) i
 			return 1
 		}
 		req.Header.Set("Authorization", "Bearer "+cfg.DeviceToken)
+		req.Header.Set(doctor.VersionHeader, doctor.AgentVersion)
 
 		resp, err := deps.httpClient.Do(req)
 		if err != nil {
