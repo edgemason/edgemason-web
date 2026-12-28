@@ -97,6 +97,8 @@ type computer struct {
 	failing   string // a call that is refused
 	downloads []string
 	cutShort  string // a release file sent only in part
+	token     string // the only one the server accepts
+	during    func() // runs once, while the new agent downloads
 	server    *httptest.Server
 }
 
@@ -106,7 +108,7 @@ func newComputer(t *testing.T) *computer {
 	// A space in the home folder, as Windows accounts often have.
 	root := filepath.Join(t.TempDir(), "Ada Lovelace")
 	c := &computer{t: t, home: root, release: t.TempDir(), bin: t.TempDir(), expected: newVersion,
-		uploaded: map[string]bool{}}
+		uploaded: map[string]bool{}, token: "st_abc"}
 	local := filepath.Join(c.home, "AppData", "Local")
 	c.installed = filepath.Join(c.home, ".local", "bin", "edgemason-agent")
 	if runtime.GOOS == "windows" {
@@ -183,8 +185,16 @@ func (c *computer) sign() {
 func (c *computer) serveRelease(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.downloads = append(c.downloads, r.URL.Path)
-	cut := c.cutShort
+	cut, during := c.cutShort, c.during
+	if strings.HasSuffix(r.URL.Path, "/"+assetName()) {
+		c.during = nil
+	} else {
+		during = nil
+	}
 	c.mu.Unlock()
+	if during != nil {
+		during()
+	}
 	name, ok := strings.CutPrefix(r.URL.Path, "/agent-v"+newVersion+"/")
 	data, err := os.ReadFile(filepath.Join(c.release, filepath.Base(name)))
 	if !ok || err != nil {
@@ -208,6 +218,9 @@ func (c *computer) serveJob(w http.ResponseWriter, r *http.Request) {
 	defer c.mu.Unlock()
 	c.calls = append(c.calls, call+" "+r.Header.Get(doctor.VersionHeader))
 	switch {
+	case r.Header.Get("Authorization") != "Bearer "+c.token:
+		w.WriteHeader(http.StatusUnauthorized)
+		return
 	case call == c.failing:
 		// Not worth a retry, so the agent gives up at once.
 		w.WriteHeader(http.StatusBadRequest)
@@ -479,4 +492,23 @@ func TestAResumedTestFinishesOnTheVersionItStartedWith(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The browser can open the link again while the update is downloading; that ends
+// the token the first launch was started with.
+func TestASecondLinkDuringAnUpdateHandsItsTokenOn(t *testing.T) {
+	c := newComputer(t)
+	c.during = func() {
+		c.mu.Lock()
+		c.token = "st_new"
+		c.mu.Unlock()
+		out, err := c.run(c.installed, "scan", strings.Replace(agentLink, "st_abc", "st_new", 1))
+		if err != nil || !strings.Contains(out, "already running") {
+			t.Errorf("second link: %v: %s", err, out)
+		}
+	}
+
+	out, err := c.scan(c.installed)
+
+	c.ranOn(newVersion, out, err)
 }
