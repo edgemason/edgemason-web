@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_version import reported_version
 from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError, rate_limited
@@ -215,6 +216,7 @@ async def fetch_work(
 
     now = datetime.now(UTC)
     device.last_seen_at = now
+    device.agent_version = reported_version(request.headers)
     await _recover_dead_candidates(db, device.id, now, cfg.artifact_dir)
 
     stmt = (

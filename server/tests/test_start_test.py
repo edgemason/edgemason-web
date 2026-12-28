@@ -143,6 +143,7 @@ async def test_computer_reads_what_it_needs_to_prepare_the_job(
     assert got.status_code == 200, got.text
     assert got.json() == {
         "account_email": "alice@example.com",
+        "expected_agent_version": "0.1.0",
         "device_name": fixture_report["device"]["hostname"],
         "preprocess_mode": "caffe",
         "ram_available_mb": fixture_report["device"]["ram_available_mb"],

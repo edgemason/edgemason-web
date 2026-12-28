@@ -86,6 +86,7 @@ class Device(Base):
         server_default=func.now(),
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    agent_version: Mapped[str | None] = mapped_column(Text, nullable=True)  # as of the last work poll
 
 
 class Report(Base):
@@ -133,6 +134,7 @@ class Job(Base):
     scan_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     scan_token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     scan_last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scan_agent_version: Mapped[str | None] = mapped_column(Text, nullable=True)
     winner_candidate_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     winner_recipe: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)

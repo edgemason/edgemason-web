@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_version import EXPECTED_AGENT_VERSION, is_older
 from app.auth import CurrentUser
 from app.cleanup import job_ended
 from app.config import Settings
@@ -308,6 +309,29 @@ def compute_scan_state(
     return {"state": "in_progress"}
 
 
+async def _outdated_agents(
+    db: AsyncSession, owner_id: int, pi_version: str | None
+) -> list[dict[str, str]]:
+    """The user's agents that are older than this server expects.
+
+    Both are as of now, not as of this test, so updating clears the notice everywhere. The
+    computer is the one that last worked on any of the user's tests.
+    """
+    computer_version = (
+        await db.execute(
+            select(Job.scan_agent_version)
+            .where(Job.owner_id == owner_id, Job.scan_last_seen_at.is_not(None))
+            .order_by(Job.scan_last_seen_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return [
+        {"agent": agent, "version": version}
+        for agent, version in (("computer", computer_version), ("pi", pi_version))
+        if is_older(version)
+    ]
+
+
 @router.get("/{job_id}")
 async def get_job_detail(
     job_id: int,
@@ -330,9 +354,11 @@ async def get_job_detail(
         )
     ).scalars().all()
 
-    device_last_seen_at = (
-        await db.execute(select(Device.last_seen_at).where(Device.id == job.device_id))
-    ).scalar_one_or_none()
+    device_last_seen_at, pi_version = (
+        await db.execute(
+            select(Device.last_seen_at, Device.agent_version).where(Device.id == job.device_id)
+        )
+    ).one()
     other_running_cands = list(
         (
             await db.execute(
@@ -399,6 +425,8 @@ async def get_job_detail(
         "winner_recipe": job.winner_recipe,
         "failure_reason": job.failure_reason,
         "device_alert": device_alert,
+        "expected_agent_version": EXPECTED_AGENT_VERSION,
+        "outdated_agents": await _outdated_agents(db, user.id, pi_version),
         "scan": compute_scan_state(
             datetime.now(UTC), job, list(cands), silent_after_s=cfg.scan_silent_after_min * 60
         ),

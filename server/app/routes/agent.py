@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_version import EXPECTED_AGENT_VERSION, reported_version
 from app.cleanup import job_ended
 from app.db import get_db
 from app.errors import ProblemError
@@ -76,6 +77,7 @@ async def _resolve_scan_job(
     if job.status not in ACTIVE_JOB_STATUSES:
         raise ProblemError(409, "job_not_active", "This test has already finished")
     job.scan_last_seen_at = now
+    job.scan_agent_version = reported_version(request.headers)
     return job
 
 
@@ -105,6 +107,7 @@ async def get_scan_job(job_id: int, request: Request, db: AsyncSession = Depends
     ).scalars().all()
     response = {
         "account_email": email,
+        "expected_agent_version": EXPECTED_AGENT_VERSION,
         "device_name": device_name,
         "preprocess_mode": job.preprocess_mode,
         "ram_available_mb": await _device_ram_available_mb(db, job.device_id),
