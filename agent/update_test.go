@@ -251,8 +251,14 @@ func (c *computer) run(exe string, args ...string) (string, error) {
 
 // scan runs a test with the agent at exe, without any window.
 func (c *computer) scan(exe string) (string, error) {
+	return c.open(exe, agentLink)
+}
+
+// open gives the agent at exe a link and both files, so that it opens no window
+// that would wait for someone to close it.
+func (c *computer) open(exe, link string) (string, error) {
 	return c.run(exe, "scan", "--model", filepath.Join(c.home, "model.onnx"),
-		"--dataset", filepath.Join(c.home, "data set.zip"), "--approve-account", "ada@example.com", agentLink)
+		"--dataset", filepath.Join(c.home, "data set.zip"), "--approve-account", "ada@example.com", link)
 }
 
 func (c *computer) version() string {
@@ -502,7 +508,7 @@ func TestASecondLinkDuringAnUpdateHandsItsTokenOn(t *testing.T) {
 		c.mu.Lock()
 		c.token = "st_new"
 		c.mu.Unlock()
-		out, err := c.run(c.installed, "scan", strings.Replace(agentLink, "st_abc", "st_new", 1))
+		out, err := c.open(c.installed, strings.Replace(agentLink, "st_abc", "st_new", 1))
 		if err != nil || !strings.Contains(out, "already running") {
 			t.Errorf("second link: %v: %s", err, out)
 		}
