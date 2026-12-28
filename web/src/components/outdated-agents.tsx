@@ -5,7 +5,7 @@ import type { OutdatedAgent } from "@/lib/types";
 const TEXT: Record<OutdatedAgent["agent"], { name: string; how: string }> = {
   computer: {
     name: "The EdgeMason agent on your computer",
-    how: "To update it, run the install command again on that computer. This notice goes away after your next test.",
+    how: "It updates itself when you start your next new test on that computer. If it was not installed with the install command, or the update fails, run the command below on that computer. This notice goes away after your next test.",
   },
   pi: {
     name: "The EdgeMason agent on your Pi",
