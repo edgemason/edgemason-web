@@ -29,6 +29,9 @@ const (
 	maxAgentSize = 200 << 20
 )
 
+// newPrefix starts the name of a download that is not yet in place.
+const newPrefix = "edgemason-agent.new-"
+
 // The expected version comes from the server and goes into a download address,
 // so nothing but numbers and dots is accepted.
 var versionForm = regexp.MustCompile(`\A[0-9]{1,6}(\.[0-9]{1,6}){0,3}\z`)
@@ -211,9 +214,9 @@ func (r Release) Install(ctx context.Context, version, target string, prepare fu
 		return fmt.Errorf("%q is not a version", version)
 	}
 	dir := filepath.Dir(target)
-	removeLeftovers(dir)
+	removeLeftovers(r.GOOS, target)
 	ext := filepath.Ext(target) // Windows only runs a file named .exe
-	file, err := os.CreateTemp(dir, "edgemason-agent.new-*"+ext)
+	file, err := os.CreateTemp(dir, newPrefix+"*"+ext)
 	if err != nil {
 		return err
 	}
@@ -254,12 +257,20 @@ func replace(goos, from, target string) error {
 	return nil
 }
 
-// removeLeftovers deletes what earlier updates could not.
-func removeLeftovers(dir string) {
-	for _, pattern := range []string{"edgemason-agent.new-*", "*.old"} {
-		matches, _ := filepath.Glob(filepath.Join(dir, pattern))
-		for _, match := range matches {
-			_ = os.Remove(match) // a program still running on Windows stays
+// removeLeftovers deletes what earlier updates of target could not. Its folder
+// can be shared with other programs, so only names this file makes are matched:
+// a download that never finished and, on Windows, a replaced program.
+func removeLeftovers(goos, target string) {
+	names := regexp.QuoteMeta(newPrefix) + `[0-9]+` + regexp.QuoteMeta(filepath.Ext(target))
+	if goos == "windows" {
+		names += "|" + regexp.QuoteMeta(filepath.Base(target)) + `\.[0-9a-z]+\.old`
+	}
+	leftover := regexp.MustCompile(`\A(?:` + names + `)\z`)
+	dir := filepath.Dir(target)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if leftover.MatchString(entry.Name()) {
+			_ = os.Remove(filepath.Join(dir, entry.Name())) // a program still running on Windows stays
 		}
 	}
 }

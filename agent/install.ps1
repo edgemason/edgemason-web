@@ -53,7 +53,7 @@ try {
         Move-Item -Force $exe (Join-Path $dir ('edgemason-agent.' + [Guid]::NewGuid() + '.old'))
     }
     Move-Item -Force $download $exe
-    Get-ChildItem $dir -Filter '*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $dir -Filter 'edgemason-agent.*.old' | Remove-Item -Force -ErrorAction SilentlyContinue
     Write-Host "Installed $exe"
 }
 finally {
