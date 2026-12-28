@@ -215,8 +215,11 @@ func (r *scanRun) perform(ctx context.Context, rawLink string) error {
 		if err != nil {
 			return err
 		}
-		if kept := r.startedWith(); kept != "" {
-			return &handOff{kept}
+		if r.state != nil && r.workDone() {
+			// Its models come from one version, so that one finishes it.
+			if kept := r.updater().kept(r.state.AgentVersion); kept != "" {
+				return &handOff{kept}
+			}
 		}
 		if r.state == nil {
 			if files, err = r.chooseFiles(ctx); err != nil {
@@ -636,8 +639,12 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	defer release()
 	// Only now, holding the lock, is no other test using what an update changes.
 	if !r.workDone() {
-		if next := r.update(ctx); next != "" {
+		next, err := r.updater().to(ctx, r.job.ExpectedAgentVersion, r.startedVersions())
+		if next != "" {
 			return &handOff{next}
+		}
+		if err != nil && ctx.Err() == nil {
+			r.updateFailed(err)
 		}
 		if cause := context.Cause(ctx); cause != nil {
 			return stopped(cause)
@@ -774,4 +781,59 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 	}
 	removeJobDir(dir)
 	return fmt.Errorf("this test failed: %s", reason)
+}
+
+func (r *scanRun) updater() updater {
+	return updater{goos: r.deps.goos, exe: r.deps.exe, release: r.deps.release, stdout: r.stdout, stderr: r.stderr}
+}
+
+// continueIn runs the scan again with another agent, and ends with its result.
+// flags are the arguments before the link.
+func (r *scanRun) continueIn(agent string, flags []string) (int, error) {
+	// A second launch may have saved a newer token than this link's, and the
+	// other agent forgets saved ones, so its link has to carry it.
+	token := r.link.token
+	if data, err := os.ReadFile(r.tokenFile()); err == nil && scanTokenPattern.Match(data) {
+		token = string(data)
+	}
+	link := "edgemason-agent://scan?job=" + strconv.FormatInt(r.link.jobID, 10) + "&token=" + token
+	code, err := r.updater().runAgent(agent, append(append([]string{"scan"}, flags...), link))
+	if err != nil {
+		r.tell("EdgeMason could not start %s: %v", agent, err)
+		return 1, nil
+	}
+	return code, nil
+}
+
+// workDone reports whether this test has results already. They all have to come
+// from one version of the agent, so such a test is never updated.
+func (r *scanRun) workDone() bool {
+	return r.uploadedSomething() || r.state != nil && r.state.hasResults()
+}
+
+// startedVersions are the agent versions of the unfinished tests on this
+// computer.
+func (r *scanRun) startedVersions() []string {
+	var versions []string
+	jobs := filepath.Join(r.deps.dataDir, "jobs")
+	entries, _ := os.ReadDir(jobs)
+	for _, entry := range entries {
+		if state, err := loadState(filepath.Join(jobs, entry.Name())); err == nil && state != nil {
+			versions = append(versions, state.AgentVersion)
+		}
+	}
+	return versions
+}
+
+// updateFailed tells the user without holding up the test.
+func (r *scanRun) updateFailed(cause error) {
+	text := "EdgeMason could not update itself, so this test runs on version " + doctor.AgentVersion + "."
+	fmt.Fprintf(r.stderr, "%s\nThe reason: %v\n", text, cause)
+	if r.attended() {
+		r.windows.Add(1)
+		go func() {
+			defer r.windows.Done()
+			r.deps.dialogs.show(windowTitle, text)
+		}()
+	}
 }

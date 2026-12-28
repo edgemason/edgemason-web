@@ -45,13 +45,13 @@ func newRelease(t *testing.T) *release {
 	}))
 	t.Cleanup(server.Close)
 	r.url = server.URL
-	for _, script := range []string{"install.sh", "install.ps1"} {
-		r.write(script, read(t, script))
+	for _, name := range []string{"install.sh", "install.ps1"} {
+		r.put(name, read(t, name))
 	}
 	return r
 }
 
-func (r *release) write(name string, data []byte) {
+func (r *release) put(name string, data []byte) {
 	r.t.Helper()
 	if err := os.WriteFile(filepath.Join(r.dir, name), data, 0o644); err != nil {
 		r.t.Fatal(err)
@@ -67,8 +67,8 @@ func (r *release) publish(build string) []byte {
 		r.t.Fatalf("build stub: %v: %s", err, log)
 	}
 	data := read(r.t, out)
-	r.write(assetName(), data)
-	r.write("SHA256SUMS", fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(data), assetName()))
+	r.put(assetName(), data)
+	r.put("SHA256SUMS", fmt.Appendf(nil, "%x  %s\n", sha256.Sum256(data), assetName()))
 	return data
 }
 
@@ -160,7 +160,7 @@ func TestRunningTheInstallAgainUpgrades(t *testing.T) {
 func TestInstallRefusesAWrongChecksum(t *testing.T) {
 	r := newRelease(t)
 	r.publish("1")
-	r.write(assetName(), []byte("tampered"))
+	r.put(assetName(), []byte("tampered"))
 
 	out, err := r.install(apiServer)
 	if err == nil || !strings.Contains(out, "checksum") {
@@ -175,7 +175,7 @@ func TestABadUpgradeKeepsTheOldAgent(t *testing.T) {
 	if out, err := r.install(apiServer); err != nil {
 		t.Fatalf("install: %v: %s", err, out)
 	}
-	r.write(assetName(), []byte("tampered"))
+	r.put(assetName(), []byte("tampered"))
 	if out, err := r.install(apiServer); err == nil {
 		t.Fatalf("upgrade succeeded: %s", out)
 	}

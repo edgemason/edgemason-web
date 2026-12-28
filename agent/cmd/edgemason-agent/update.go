@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 	"github.com/MayankDew08/edgemason-web/agent/internal/pysetup"
@@ -21,133 +21,95 @@ import (
 // downloads from them.
 var releaseURL = "https://github.com/edgemason/edgemason-web/releases/download"
 
-// handOff means that this test goes on in another agent program.
+// handOff means that a test goes on in another agent program.
 type handOff struct{ agent string }
 
 func (h *handOff) Error() string { return "the test goes on in " + h.agent }
 
-// continueIn runs the scan again with another agent, and ends with its result.
-// flags are the arguments before the link.
-func (r *scanRun) continueIn(agent string, flags []string) (int, error) {
-	// A second launch may have saved a newer token than this link's, and the
-	// other agent forgets saved ones, so its link has to carry it.
-	token := r.link.token
-	if data, err := os.ReadFile(r.tokenFile()); err == nil && scanTokenPattern.Match(data) {
-		token = string(data)
-	}
-	link := "edgemason-agent://scan?job=" + strconv.FormatInt(r.link.jobID, 10) + "&token=" + token
-	cmd := exec.Command(agent, append(append([]string{"scan"}, flags...), link)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, r.stdout, r.stderr
+// updater moves this computer's agent between versions. Only the agent the
+// installer put in place does so.
+type updater struct {
+	goos, exe      string
+	release        selfupdate.Release
+	stdout, stderr io.Writer
+}
+
+// runAgent runs another agent in this one's place and returns its exit code.
+func (u updater) runAgent(agent string, args []string) (int, error) {
+	cmd := exec.Command(agent, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, u.stdout, u.stderr
 	err := cmd.Run()
 	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return 0, nil
-	case errors.As(err, &exit):
+	if errors.As(err, &exit) {
 		return exit.ExitCode(), nil
 	}
-	r.tell("EdgeMason could not start %s: %v", agent, err)
-	return 1, nil
+	return 0, err
 }
 
-// workDone reports whether this test has results already. They all have to come
-// from one version of the agent, so such a test is never updated.
-func (r *scanRun) workDone() bool {
-	return r.uploadedSomething() || r.state != nil && r.state.hasResults()
-}
-
-// startedWith returns the kept copy of the older or newer agent that started
-// this test and has to finish it, or "" if this one carries on.
-func (r *scanRun) startedWith() string {
-	if r.state == nil || r.state.AgentVersion == "" || r.state.AgentVersion == doctor.AgentVersion ||
-		!r.workDone() || !selfupdate.IsInstalled(r.deps.goos, r.deps.exe) {
+// kept returns the copy of the agent of another version, to finish a test that
+// version started, or "" if this one should carry on.
+func (u updater) kept(version string) string {
+	if version == "" || version == doctor.AgentVersion || !selfupdate.IsInstalled(u.goos, u.exe) {
 		return ""
 	}
-	kept, err := pysetup.KeptAgent(r.deps.goos, r.state.AgentVersion)
+	path, err := pysetup.KeptAgent(u.goos, version)
 	if err != nil {
 		return ""
 	}
-	if _, err := os.Stat(kept); err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return ""
 	}
-	return kept
+	return path
 }
 
-// update installs the release the server expects, if it is newer than this
-// agent, and returns the agent that should run the test instead. It returns ""
-// if this one should, which after a failed update it still can.
-func (r *scanRun) update(ctx context.Context) string {
-	want := r.job.ExpectedAgentVersion
-	if !selfupdate.Older(doctor.AgentVersion, want) || !selfupdate.IsInstalled(r.deps.goos, r.deps.exe) {
-		return ""
+// to installs release version if it is newer than this agent, and returns the
+// agent that should run the test instead; "" means this one. used are the
+// versions whose copies must stay.
+func (u updater) to(ctx context.Context, version string, used []string) (string, error) {
+	if !selfupdate.Older(doctor.AgentVersion, version) || !selfupdate.IsInstalled(u.goos, u.exe) {
+		return "", nil
 	}
-	installed, err := selfupdate.InstalledPath(r.deps.goos)
-	if err == nil {
-		// Another test may have updated it while this one waited.
-		if version, err := selfupdate.Version(ctx, installed); err == nil && !selfupdate.Older(version, want) {
-			return installed
-		}
-		err = r.install(ctx, want, installed)
+	installed, err := selfupdate.InstalledPath(u.goos)
+	if err != nil {
+		return "", err
 	}
-	if err == nil {
-		return installed
+	// Another test may have updated it while this one waited.
+	if got, err := selfupdate.Version(ctx, installed); err == nil && !selfupdate.Older(got, version) {
+		return installed, nil
 	}
-	if ctx.Err() == nil {
-		r.updateFailed(err)
+	if err := u.install(ctx, version, installed); err != nil {
+		return "", err
 	}
-	return ""
+	u.removeVersions(append(used, doctor.AgentVersion, version))
+	return installed, nil
 }
 
-func (r *scanRun) install(ctx context.Context, version, installed string) error {
+func (u updater) install(ctx context.Context, version, installed string) error {
 	ctx, cancel := context.WithTimeout(ctx, setupScanTimeout)
 	defer cancel()
-	dir, err := pysetup.VersionDir(r.deps.goos, version)
+	dir, err := pysetup.VersionDir(u.goos, version)
 	if err != nil {
 		return err
 	}
 	_, statErr := os.Stat(dir)
 	fresh := errors.Is(statErr, fs.ErrNotExist)
-	fmt.Fprintf(r.stdout, "Updating EdgeMason to version %s.\n", version)
-	err = r.deps.release.Install(ctx, version, installed, func(agent string) error {
+	fmt.Fprintf(u.stdout, "Updating EdgeMason to version %s.\n", version)
+	err = u.release.Install(ctx, version, installed, func(agent string) error {
 		// The new agent carries its own pipeline, so it sets that up itself.
 		cmd := exec.CommandContext(ctx, agent, "setup-scan", "--prepare")
-		cmd.Stdout, cmd.Stderr = r.stdout, r.stderr
+		cmd.Stdout, cmd.Stderr = u.stdout, u.stderr
 		cmd.WaitDelay = setupScanTimeout / 100
 		return cmd.Run()
 	})
-	if err != nil {
-		if fresh {
-			_ = os.RemoveAll(dir) // half a setup only takes space
-		}
-		return err
+	if err != nil && fresh {
+		_ = os.RemoveAll(dir) // half a setup only takes space
 	}
-	r.removeOldVersions(doctor.AgentVersion, version)
-	return nil
+	return err
 }
 
-// updateFailed tells the user without holding up the test.
-func (r *scanRun) updateFailed(cause error) {
-	text := "EdgeMason could not update itself, so this test runs on version " + doctor.AgentVersion + "."
-	fmt.Fprintf(r.stderr, "%s\nThe reason: %v\n", text, cause)
-	if r.attended() {
-		r.windows.Add(1)
-		go func() {
-			defer r.windows.Done()
-			r.deps.dialogs.show(windowTitle, text)
-		}()
-	}
-}
-
-// removeOldVersions keeps the versions in keep, and those that unfinished tests
-// on this computer were started with.
-func (r *scanRun) removeOldVersions(keep ...string) {
-	jobs, _ := os.ReadDir(filepath.Join(r.deps.dataDir, "jobs"))
-	for _, job := range jobs {
-		if state, err := loadState(filepath.Join(r.deps.dataDir, "jobs", job.Name())); err == nil && state != nil {
-			keep = append(keep, state.AgentVersion)
-		}
-	}
-	versions, err := pysetup.VersionsDir(r.deps.goos)
+// removeVersions deletes the copies of every version that is not in keep.
+func (u updater) removeVersions(keep []string) {
+	versions, err := pysetup.VersionsDir(u.goos)
 	if err != nil {
 		return
 	}
