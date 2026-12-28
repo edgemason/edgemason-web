@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { OutdatedAgents } from "@/components/outdated-agents";
 import { PipelineRegister } from "@/components/pipeline-register";
 import { ResultCharts } from "@/components/result-charts";
 import { ResultSummary } from "@/components/result-summary";
@@ -141,6 +142,8 @@ export default function JobDetailPage() {
       )}
 
       {job.scan && <ScanNotice scan={job.scan} />}
+
+      <OutdatedAgents agents={job.outdated_agents} expected={job.expected_agent_version} />
 
       {!finished && (
         <div className="mt-4 flex flex-wrap items-center justify-center gap-3">

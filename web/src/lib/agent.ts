@@ -18,6 +18,22 @@ export const INSTALL_COMMANDS = [
   },
 ];
 
+function piUpdate(build: string): string {
+  const binary = `edgemason-agent-linux-${build}`;
+  return [
+    `cd /tmp && curl -fsSL -O ${RELEASE}/${binary} -O ${RELEASE}/SHA256SUMS`,
+    "sha256sum --check --ignore-missing SHA256SUMS",
+    `sudo install -m 0755 ${binary} /usr/local/bin/edgemason-agent`,
+    "edgemason-agent setup",
+    "sudo systemctl restart edgemason-agent",
+  ].join(" && ");
+}
+
+export const PI_UPDATE_COMMANDS = [
+  { system: "Raspberry Pi 3, 4 or 5 (64-bit)", command: piUpdate("arm64") },
+  { system: "Raspberry Pi Zero or 1", command: piUpdate("armv6") },
+];
+
 /**
  * Gets a new token for the test and opens EdgeMason on this computer with it. The token replaces
  * the previous one, so only call this when the user asks. It is never stored or logged. The link

@@ -74,6 +74,12 @@ export type ScanState =
   | { state: "not_started" | "in_progress" | "link_expired" | "complete" }
   | { state: "silent"; silent_for_s: number };
 
+/** An agent older than the version the server expects. */
+export interface OutdatedAgent {
+  agent: "computer" | "pi";
+  version: string;
+}
+
 export interface JobDetail {
   id: number;
   device_id: number;
@@ -93,6 +99,8 @@ export interface JobDetail {
   winner_recipe: string | null;
   failure_reason: string | null;
   device_alert: DeviceAlert | null;
+  expected_agent_version: string;
+  outdated_agents: OutdatedAgent[];
   scan: ScanState | null;
   note: string | null;
 }
