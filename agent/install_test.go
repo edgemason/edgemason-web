@@ -249,10 +249,11 @@ func TestInstallRefusesUnsupportedComputers(t *testing.T) {
 // name the same one.
 func TestEveryCopyOfTheVersionAgrees(t *testing.T) {
 	for path, pattern := range map[string]string{
-		"install.sh":              `(?m)^VERSION="([^"]+)"`,
-		"install.ps1":             `(?m)^\$version = '([^']+)'`,
-		"../web/src/lib/agent.ts": `AGENT_VERSION = "([^"]+)"`,
-		"../README.md":            `releases/download/agent-v([^/]+)/`,
+		"install.sh":                     `(?m)^VERSION="([^"]+)"`,
+		"install.ps1":                    `(?m)^\$version = '([^']+)'`,
+		"../web/src/lib/agent.ts":        `AGENT_VERSION = "([^"]+)"`,
+		"../README.md":                   `releases/download/agent-v([^/]+)/`,
+		"../server/app/agent_version.py": `(?m)^EXPECTED_AGENT_VERSION = "([^"]+)"`,
 	} {
 		matches := regexp.MustCompile(pattern).FindAllSubmatch(read(t, path), -1)
 		if len(matches) == 0 {

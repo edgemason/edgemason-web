@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
 
 const testScanToken = "st_abc"
@@ -23,12 +25,13 @@ const testScanToken = "st_abc"
 const testLink = "edgemason-agent://scan?job=42&token=" + testScanToken
 
 type received struct {
-	call   string // "PUT inputs", "PUT candidates/fp32", "POST progress", ...
-	fields map[string]string
-	file   string
-	job    string
-	token  string
-	at     time.Time
+	call    string // "PUT inputs", "PUT candidates/fp32", "POST progress", ...
+	fields  map[string]string
+	file    string
+	job     string
+	token   string
+	at      time.Time
+	version string // the agent release the request names
 }
 
 // fakeServer plays the agent endpoints of one job.
@@ -65,6 +68,7 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	call := r.Method + " " + path
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	got := received{call: call, job: job, token: token, at: time.Now(), fields: map[string]string{}}
+	got.version = r.Header.Get("EdgeMason-Agent-Version")
 	s.mu.Lock()
 	hook, down := s.hook, s.down
 	s.mu.Unlock()
@@ -685,6 +689,25 @@ func TestScanNeedsOneLink(t *testing.T) {
 	for _, args := range [][]string{{}, {testLink, "extra"}} {
 		if code, _ := s.scan(args...); code != 2 {
 			t.Errorf("%v: exit %d", args, code)
+		}
+	}
+}
+
+func TestScanNamesItsVersionInEveryRequest(t *testing.T) {
+	s := newScanner(t)
+
+	if code, out := s.approved(); code != 0 {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+
+	s.server.mu.Lock()
+	defer s.server.mu.Unlock()
+	if len(s.server.calls) == 0 {
+		t.Fatal("no requests")
+	}
+	for _, call := range s.server.calls {
+		if call.version != doctor.AgentVersion {
+			t.Errorf("%s named version %q", call.call, call.version)
 		}
 	}
 }

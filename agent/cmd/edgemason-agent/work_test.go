@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
 
 func TestWorkLoopHappyPathAndRetry(t *testing.T) {
@@ -341,5 +343,28 @@ func TestSecondWorkIsRefused(t *testing.T) {
 	deps.sleep = func(time.Duration) {}
 	if code := runWorkLoop(context.Background(), io.Discard, io.Discard, deps); code != 0 {
 		t.Fatalf("restart code = %d", code)
+	}
+}
+
+func TestWorkPollNamesTheAgentVersion(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var version atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version.Store(r.Header.Get("EdgeMason-Agent-Version"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := saveConfig(agentConfig{ServerURL: srv.URL, DeviceToken: "tk_123", DeviceID: 42}); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	deps := workDeps{httpClient: srv.Client(), sleep: func(time.Duration) {}, cacheDir: t.TempDir(), maxSteps: 1}
+	if code := runWorkLoop(context.Background(), &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+
+	if got := version.Load(); got != doctor.AgentVersion {
+		t.Fatalf("version = %v", got)
 	}
 }
