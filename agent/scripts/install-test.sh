@@ -25,11 +25,13 @@ done
 agent="$HOME/.local/bin/edgemason-agent"
 data="$HOME/.local/share/edgemason"
 "$agent" --version
+version="$("$agent" --version | awk '{ print $2 }')"
 grep -q '"http://localhost:8000"' "$HOME/.config/edgemason/scan.json"
 
 # The environment is ready: the pipeline runs in it and reads a model.
 fixtures="$repo/agent/assets/pipeline/tests/fixtures"
-(cd "$data/pipeline" && "$data/pipeline-venv/bin/python3" -m edgemason_pipeline.driver --check-only \
+env="$data/versions/$version"
+(cd "$env/pipeline" && "$env/venv/bin/python3" -m edgemason_pipeline.driver --check-only \
   --model "$fixtures/toy_cifar.onnx" --dataset "$fixtures/toy_dataset.zip" \
   --preprocess-mode imagenet_meanstd --work-dir "$data/i1" --log-file "$data/i1.log") |
   tee "$data/i1.out"

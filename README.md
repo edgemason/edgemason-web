@@ -187,6 +187,8 @@ The **Start a job** page shows the command with the server address filled in (`N
 
 The script checks the download's SHA-256, installs the agent (`~/.local/bin`, or `%LOCALAPPDATA%\EdgeMason` on Windows) and runs `edgemason-agent setup-scan`. That saves the server address, prepares a Python environment (installing `uv` if needed; this downloads ONNX Runtime and can take a few minutes) and registers `edgemason-agent://` links. Run the same command again to upgrade or to change the server.
 
+The agent on your computer also updates itself. When you start a test and the server expects a newer agent, it downloads that release from GitHub, verifies the [signature](#publishing-a-release) and checksums, prepares its Python and then runs the test. It never goes back to an older version, and if anything fails the old version keeps working and says so. A test that already has results finishes on the version it started with. Only an agent put there by the install command updates itself; a build run from elsewhere is left alone, and so is the Pi's agent. Each version has its own copy of the agent and its Python environment in `versions/` in the data folder (`~/.local/share/edgemason`, or `%LOCALAPPDATA%\edgemason`).
+
 The first installation relies on HTTPS and that checksum only: the script doesn't check the [release signature](#publishing-a-release), so it trusts what GitHub serves.
 
 On Linux, file windows need `zenity`, `matedialog`, `qarma` or `kdialog`.
@@ -251,6 +253,7 @@ It writes the private key to that file (readable only by you, not encrypted) and
    ```
    It builds the release again from your checkout and signs only if the draft is byte for byte the same. It then adds `SHA256SUMS.sig`, downloads the draft again and verifies it.
 4. Only if it ends with "The signature verifies", publish: `gh release edit agent-v<version> --draft=false`.
+5. Only then deploy the server with that version in `server/app/agent_version.py`. Agents can't update to a release that isn't published.
 
 If the draft differs, don't publish it: either your checkout or Go version is not the tag's, or the files on GitHub were changed.
 
@@ -291,7 +294,7 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
 - The installers and binaries have no Windows or macOS code signature. Some antivirus programs may warn.
 - The first installation is not checked against the release signature; it relies on HTTPS and the SHA-256 checksum.
 - On Linux with xdg-utils 1.1 (Ubuntu 24.04) and no full desktop environment, **Open EdgeMason** does nothing if your home folder has a space in its path.
-- A path with spaces or other special characters is quoted in the Windows (`"<path>" scan "%1"`) and macOS (`quoted form of`) link registrations. CI installs only into paths without spaces, so on those two systems this is checked by reading the code, not by running it.
+- A path with spaces or other special characters is quoted in the Windows (`"<path>" scan "%1"`) and macOS (`quoted form of`) link registrations. The install test installs into paths without spaces; the self-update test also opens a link to an agent under a home folder with a space (with `gio` on Linux).
 - Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch disk space on the host.
 - Files are on the server's local disk. A host that wipes its disk on restart loses every saved model, so permanent downloads need a persistent disk or object storage.
 - Windows and macOS support is tested only by CI (build, install, link registration and agent tests), not yet on a real machine; the file windows there have never been opened by hand.

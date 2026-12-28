@@ -33,14 +33,15 @@ finally {
 $agent = "$env:LOCALAPPDATA\EdgeMason\edgemason-agent.exe"
 $data = "$env:LOCALAPPDATA\edgemason"
 & $agent --version
+$version = (& $agent --version).Split(' ')[1]
 if ((Get-Content "$env:USERPROFILE\.config\edgemason\scan.json" -Raw) -notmatch 'http://localhost:8000') {
     throw 'the server address was not saved'
 }
 
 # The environment is ready: the pipeline runs in it and reads a model.
 $fixtures = "$repo\agent\assets\pipeline\tests\fixtures"
-Push-Location "$data\pipeline"
-$output = & "$data\pipeline-venv\Scripts\python.exe" -m edgemason_pipeline.driver --check-only `
+Push-Location "$data\versions\$version\pipeline"
+$output = & "$data\versions\$version\venv\Scripts\python.exe" -m edgemason_pipeline.driver --check-only `
     --model "$fixtures\toy_cifar.onnx" --dataset "$fixtures\toy_dataset.zip" `
     --preprocess-mode imagenet_meanstd --work-dir "$data\i1" --log-file "$data\i1.log"
 Pop-Location

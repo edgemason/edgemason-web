@@ -169,12 +169,17 @@ jobs:
             (cd agent && CGO_ENABLED=0 GOOS="$goos" GOARCH="$arch" mise exec -- go build -o "dist/stubs/linkstub-$goos$ext" ./scripts/linkstub)
           done
 
+      # An old agent and a newer signed release, for the self-update test below.
+      - name: Build the self-update fixtures
+        run: mise exec -- bash agent/scripts/update-fixtures.sh "$RUNNER_TEMP/release.key" agent/dist/update
+
       - uses: actions/upload-artifact@v7
         with:
           name: agent-install
           path: |
             agent/dist/release
             agent/dist/stubs
+            agent/dist/update
           retention-days: 1
 
   # I1: the install command from a real release folder, then a real link.
@@ -209,3 +214,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: ./agent/scripts/install-test.ps1 -Dist agent/dist
+
+      - name: Update itself, with a space in the home folder
+        if: runner.os != 'Windows'
+        run: bash agent/scripts/update-test.sh agent/dist
+
+      - name: Update itself, with a space in the home folder
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./agent/scripts/update-test.ps1 -Dist agent/dist
