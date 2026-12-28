@@ -8,10 +8,10 @@ import "errors"
 // for the computers that prepare models.
 var errNotLinux = errors.New("only available on Linux")
 
-func (RealSource) Uname() (Uname, error) {
+func readUname() (Uname, error) {
 	return Uname{}, errNotLinux
 }
 
-func (RealSource) Statfs(string) (Statfs, error) {
+func statfs(string) (Statfs, error) {
 	return Statfs{}, errNotLinux
 }

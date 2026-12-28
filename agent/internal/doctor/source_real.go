@@ -8,7 +8,7 @@ import (
 
 // RealSource makes the actual operating system calls. It is the only
 // implementation used by the shipped CLI; fixtures stay in the test/simulator
-// layer. Uname and Statfs exist only on Linux (see source_real_linux.go).
+// layer. Uname and Statfs work only on Linux (see source_real_linux.go).
 type RealSource struct{}
 
 func (RealSource) ReadFile(path string) ([]byte, error) {
@@ -21,4 +21,12 @@ func (RealSource) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 func (RealSource) Hostname() (string, error) {
 	return os.Hostname()
+}
+
+func (RealSource) Uname() (Uname, error) {
+	return readUname()
+}
+
+func (RealSource) Statfs(path string) (Statfs, error) {
+	return statfs(path)
 }

@@ -18,9 +18,9 @@ import (
 const setupScanTimeout = 15 * time.Minute
 
 type setupScanDeps struct {
-	goos string
-	exe  func() (string, error)
-	run  pysetup.CmdRunner
+	goos    string
+	exe     func() (string, error)
+	command pysetup.CmdRunner
 }
 
 func defaultSetupScanDeps(stdout, stderr io.Writer) setupScanDeps {
@@ -28,7 +28,7 @@ func defaultSetupScanDeps(stdout, stderr io.Writer) setupScanDeps {
 		goos: runtime.GOOS,
 		exe:  os.Executable,
 		// The output goes to the user, who would otherwise see nothing for minutes.
-		run: func(ctx context.Context, env []string, name string, args ...string) error {
+		command: func(ctx context.Context, env []string, name string, args ...string) error {
 			cmd := exec.CommandContext(ctx, name, args...)
 			cmd.Env = append(os.Environ(), env...)
 			cmd.Stdout, cmd.Stderr = stdout, stderr
@@ -72,14 +72,14 @@ func setUpScan(ctx context.Context, server string, stdout io.Writer, deps setupS
 		return fmt.Errorf("save the server address: %w", err)
 	}
 	fmt.Fprintln(stdout, "Preparing Python. This can take a few minutes.")
-	if err := pysetup.EnsurePipelineEnv(ctx, deps.goos, deps.run); err != nil {
+	if err := pysetup.EnsurePipelineEnv(ctx, deps.goos, deps.command); err != nil {
 		return err
 	}
 	exe, err := deps.exe()
 	if err != nil {
 		return err
 	}
-	if err := linkreg.Register(ctx, deps.goos, exe, deps.run); err != nil {
+	if err := linkreg.Register(ctx, deps.goos, exe, deps.command); err != nil {
 		return fmt.Errorf("register the edgemason-agent link: %w", err)
 	}
 	if deps.goos == "linux" && !onPath(append(zenityPrograms, "kdialog")...) {

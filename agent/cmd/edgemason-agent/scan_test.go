@@ -22,8 +22,6 @@ const testScanToken = "st_abc"
 
 const testLink = "edgemason-agent://scan?job=42&token=" + testScanToken
 
-var allRecipes = []string{"fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"}
-
 type received struct {
 	call   string // "PUT inputs", "PUT candidates/fp32", "POST progress", ...
 	fields map[string]string
@@ -179,36 +177,6 @@ func (s *fakeServer) changes() []string {
 func (s *fakeServer) progress(step string) int {
 	return len(s.all(func(c received) bool { return c.call == "POST progress" && c.fields["step"] == step }))
 }
-
-type fakeDialogs struct {
-	confirmed []bool   // answers, in order; none left means No
-	files     []string // chosen in order; none left means the window is closed
-	asked     []string // confirm texts
-	titles    []string // file window titles
-	shown     []string // messages
-}
-
-func (d *fakeDialogs) confirm(title, text string) bool {
-	d.asked = append(d.asked, text)
-	if len(d.confirmed) == 0 {
-		return false
-	}
-	answer := d.confirmed[0]
-	d.confirmed = d.confirmed[1:]
-	return answer
-}
-
-func (d *fakeDialogs) chooseFile(title string, _ fileKind) (string, error) {
-	d.titles = append(d.titles, title)
-	if len(d.files) == 0 {
-		return "", errDialogCanceled
-	}
-	file := d.files[0]
-	d.files = d.files[1:]
-	return file, nil
-}
-
-func (d *fakeDialogs) show(title, text string) { d.shown = append(d.shown, text) }
 
 // scanner is a computer set up to scan against a fake server.
 type scanner struct {

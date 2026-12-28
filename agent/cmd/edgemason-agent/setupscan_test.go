@@ -70,7 +70,7 @@ func (c *computer) setupScan(args ...string) (int, string) {
 	code, err := runSetupScan(args, &out, &out, setupScanDeps{
 		goos: c.goos,
 		exe:  func() (string, error) { return c.exe, nil },
-		run: func(ctx context.Context, env []string, name string, args ...string) error {
+		command: func(ctx context.Context, env []string, name string, args ...string) error {
 			deadline, _ := ctx.Deadline()
 			command := ranCommand{env, name, args, deadline}
 			c.ran = append(c.ran, command)

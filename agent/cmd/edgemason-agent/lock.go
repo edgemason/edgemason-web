@@ -1,12 +1,9 @@
 package main
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 )
-
-var errLockHeld = errors.New("the lock is held")
 
 // tryLock takes an operating system lock on a file, or returns errLockHeld. The
 // system releases it when the process dies, so it can never be left behind.

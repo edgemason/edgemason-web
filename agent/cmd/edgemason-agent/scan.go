@@ -118,7 +118,7 @@ func runScan(args []string, stdout, stderr io.Writer, deps scanDeps) (int, error
 		}
 		*f.to = abs
 	}
-	if err := r.run(context.Background(), flags.Arg(0)); err != nil {
+	if err := r.perform(context.Background(), flags.Arg(0)); err != nil {
 		if errors.Is(err, errDialogCanceled) {
 			fmt.Fprintln(stderr, "Nothing was uploaded.")
 		} else {
@@ -129,7 +129,7 @@ func runScan(args []string, stdout, stderr io.Writer, deps scanDeps) (int, error
 	return 0, nil
 }
 
-func (r *scanRun) run(ctx context.Context, rawLink string) error {
+func (r *scanRun) perform(ctx context.Context, rawLink string) error {
 	var err error
 	if r.link, err = parseScanLink(rawLink); err != nil {
 		return err
@@ -316,21 +316,6 @@ func (r *scanRun) approveAccount() error {
 		return err
 	}
 	return writeAtomically(path, data)
-}
-
-// writeAtomically replaces a file only the user can read.
-func writeAtomically(path string, data []byte) error {
-	if err := os.WriteFile(path+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	// Windows refuses while another process is reading the old file, which the
-	// token file's readers do for a moment.
-	err := os.Rename(path+".tmp", path)
-	for tries := 0; err != nil && tries < 50; tries++ {
-		time.Sleep(20 * time.Millisecond)
-		err = os.Rename(path+".tmp", path)
-	}
-	return err
 }
 
 // chooseFiles returns files that pass the checks, asking for those the command
@@ -644,7 +629,9 @@ func (r *scanRun) prepare(ctx context.Context, files chosenFiles, missing map[st
 		return errFilesChanged
 	}
 
-	sent := r.startDelivery(ctx, missing, stopOn)
+	sent := startDelivery(ctx, deliveryTarget{
+		api: r.api, state: r.state, retryWait: r.deps.retryWait, inputsUploaded: r.job.InputsUploaded,
+	}, missing, stopOn)
 	// The pipeline writes the images again, so they are only sent once it has.
 	sendSaved := func() {
 		for _, m := range saved {

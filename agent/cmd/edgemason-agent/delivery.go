@@ -13,9 +13,17 @@ import (
 
 const uploadRetries = 5
 
+// deliveryTarget is where results go and where what arrived is recorded.
+type deliveryTarget struct {
+	api            *scanAPI
+	state          *scanState
+	retryWait      time.Duration // before the first retry of an upload
+	inputsUploaded bool          // the server already has the test images
+}
+
 // delivery sends results one at a time, beside the pipeline.
 type delivery struct {
-	run    *scanRun
+	to     deliveryTarget
 	ctx    context.Context
 	stopOn func(error) // ends the scan if the error means nothing more can be sent
 	tasks  chan func()
@@ -39,10 +47,10 @@ type unsent struct {
 	confirmed func() // records in the state that the server has it
 }
 
-func (r *scanRun) startDelivery(ctx context.Context, missing map[string]bool, stopOn func(error)) *delivery {
+func startDelivery(ctx context.Context, to deliveryTarget, missing map[string]bool, stopOn func(error)) *delivery {
 	d := &delivery{
-		run: r, ctx: ctx, stopOn: stopOn, tasks: make(chan func(), 16),
-		missing: missing, queued: r.job.InputsUploaded,
+		to: to, ctx: ctx, stopOn: stopOn, tasks: make(chan func(), 16),
+		missing: missing, queued: to.inputsUploaded,
 	}
 	d.wg.Add(1)
 	go func() {
@@ -75,18 +83,18 @@ func (d *delivery) inputs(path string) {
 	}
 	d.queued = true
 	d.queue("inputs", func() error {
-		err := d.run.api.upload(d.ctx, "/inputs", path, nil)
+		err := d.to.api.upload(d.ctx, "/inputs", path, nil)
 		d.inputsTooLarge = errors.Is(err, errTooLarge)
 		return err
-	}, func() { d.run.state.InputsUploaded = true })
+	}, func() { d.to.state.InputsUploaded = true })
 }
 
 // result queues what the driver reported for one candidate.
 func (d *delivery) result(m driverMessage) {
-	d.queue(m.Recipe, func() error { return d.run.sendCandidate(d.ctx, m) }, func() {
-		done := d.run.state.Candidates[m.Recipe]
+	d.queue(m.Recipe, func() error { return d.sendCandidate(d.ctx, m) }, func() {
+		done := d.to.state.Candidates[m.Recipe]
 		done.Uploaded = true
-		d.run.state.Candidates[m.Recipe] = done
+		d.to.state.Candidates[m.Recipe] = done
 	})
 }
 
@@ -109,7 +117,7 @@ func (d *delivery) attempt(u unsent, upload func(func() error) error) {
 	}
 	d.stopOn(err)
 	if err == nil {
-		err = d.run.state.update(u.confirmed)
+		err = d.to.state.update(u.confirmed)
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -124,7 +132,7 @@ func (d *delivery) attempt(u unsent, upload func(func() error) error) {
 // retrying makes an upload again after network trouble, waiting longer each time.
 func (d *delivery) retrying(send func() error) error {
 	err := send()
-	for wait, tries := d.run.deps.retryWait, 0; tries < uploadRetries && worthRetrying(err); wait, tries = 2*wait, tries+1 {
+	for wait, tries := d.to.retryWait, 0; tries < uploadRetries && worthRetrying(err); wait, tries = 2*wait, tries+1 {
 		select {
 		case <-d.ctx.Done():
 			return err
@@ -162,18 +170,18 @@ func (d *delivery) finish(lastPass bool) {
 	}
 }
 
-func (r *scanRun) sendCandidate(ctx context.Context, m driverMessage) error {
+func (d *delivery) sendCandidate(ctx context.Context, m driverMessage) error {
 	if m.Status != "built" {
-		return r.api.outcome(ctx, m.Recipe, m.Status, m.Reason)
+		return d.to.api.outcome(ctx, m.Recipe, m.Status, m.Reason)
 	}
 	number := func(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 	fields := map[string]string{"accuracy": number(m.Accuracy), "accuracy_drop": number(m.AccuracyDrop)}
 	if m.AccuracyTop5 != nil {
 		fields["accuracy_top5"] = number(*m.AccuracyTop5)
 	}
-	err := r.api.upload(ctx, "/candidates/"+m.Recipe, m.Path, fields)
+	err := d.to.api.upload(ctx, "/candidates/"+m.Recipe, m.Path, fields)
 	if errors.Is(err, errTooLarge) { // it never will be accepted
-		return r.api.outcome(ctx, m.Recipe, "failed", errTooLarge.Error())
+		return d.to.api.outcome(ctx, m.Recipe, "failed", errTooLarge.Error())
 	}
 	return err
 }

@@ -7,7 +7,7 @@ import (
 	"syscall"
 )
 
-func (RealSource) Uname() (Uname, error) {
+func readUname() (Uname, error) {
 	var uts syscall.Utsname
 	if err := syscall.Uname(&uts); err != nil {
 		return Uname{}, err
@@ -15,7 +15,7 @@ func (RealSource) Uname() (Uname, error) {
 	return Uname{Machine: utsString(uts.Machine[:]), Release: utsString(uts.Release[:])}, nil
 }
 
-func (RealSource) Statfs(path string) (Statfs, error) {
+func statfs(path string) (Statfs, error) {
 	// Statfs the agent's own directory, not the current working directory:
 	// the caller may have invoked doctor from anywhere.
 	if exe, err := os.Executable(); err == nil {
