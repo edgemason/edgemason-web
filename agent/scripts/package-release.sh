@@ -12,6 +12,12 @@ if [ -z "$version" ] || [ "$tag" != "agent-v$version" ]; then
   exit 1
 fi
 
+# Agents accept only what the built-in key signed, so don't ship one without it.
+(cd "$agent" && go run ./cmd/releasetool check-key) || {
+  echo "Make the key first: bash agent/scripts/release-key.sh <private key file>" >&2
+  exit 1
+}
+
 mkdir -p "$2"
 out="$(cd "$2" && pwd)"
 bash "$agent/scripts/build.sh" "$out"
@@ -24,5 +30,10 @@ for script in install.sh install.ps1; do
   fi
 done
 
+# Signed with the rest, so an old release can't pose as a newer one.
+echo "$version" >"$out/VERSION"
+
 cd "$out"
+# The same order on every computer, for sign-release.sh to compare.
+export LC_ALL=C
 sha256sum -- * > SHA256SUMS
