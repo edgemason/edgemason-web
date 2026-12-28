@@ -22,6 +22,9 @@ def _numbers(version: str) -> tuple[int, ...]:
     return tuple(parts + [0] * (4 - len(parts)))
 
 
-def is_older(version: str | None) -> bool:
-    """True only for a known version below the expected one."""
-    return version is not None and _numbers(version) < _numbers(EXPECTED_AGENT_VERSION)
+def is_older(version: str | None, than: str = EXPECTED_AGENT_VERSION) -> bool:
+    """True only for a known version below ``than``, the expected one by default.
+
+    The computer agent compares the same way; both follow contracts/agent_version_cases.json.
+    """
+    return version is not None and _numbers(version) < _numbers(than)
