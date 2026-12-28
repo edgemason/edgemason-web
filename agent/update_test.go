@@ -94,7 +94,7 @@ type computer struct {
 	expected  string
 	calls     []string // "METHOD path version"
 	uploaded  map[string]bool
-	failing   string // a call answered with 502
+	failing   string // a call that is refused
 	downloads []string
 	cutShort  string // a release file sent only in part
 	server    *httptest.Server
@@ -153,7 +153,11 @@ func (c *computer) copy(from, to string) {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		c.t.Fatal(err)
 	}
-	if err := os.WriteFile(to, data, 0o755); err != nil {
+	// Renamed into place as the installer does, never written over a program.
+	if err := os.WriteFile(to+".copy", data, 0o755); err != nil {
+		c.t.Fatal(err)
+	}
+	if err := os.Rename(to+".copy", to); err != nil {
 		c.t.Fatal(err)
 	}
 }
@@ -205,7 +209,8 @@ func (c *computer) serveJob(w http.ResponseWriter, r *http.Request) {
 	c.calls = append(c.calls, call+" "+r.Header.Get(doctor.VersionHeader))
 	switch {
 	case call == c.failing:
-		w.WriteHeader(http.StatusBadGateway)
+		// Not worth a retry, so the agent gives up at once.
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	case r.Method == http.MethodPut:
 		c.uploaded[filepath.Base(path)] = true
@@ -294,5 +299,184 @@ func TestAnOldAgentUpdatesItselfAndRunsTheTest(t *testing.T) {
 	c.ranOn(newVersion, out, err)
 	if got := c.version(); got != newVersion {
 		t.Fatalf("installed version %s", got)
+	}
+}
+
+func TestAFailedUpdateLeavesTheOldAgentWorking(t *testing.T) {
+	for name, spoil := range map[string]func(*computer){
+		"a bad signature": func(c *computer) {
+			_, stranger, _ := ed25519.GenerateKey(nil)
+			sums := read(c.t, filepath.Join(c.release, "SHA256SUMS"))
+			c.file(filepath.Join(c.release, "SHA256SUMS.sig"), string(signing.Sign(stranger, sums)))
+		},
+		"no signature": func(c *computer) {
+			if err := os.Remove(filepath.Join(c.release, "SHA256SUMS.sig")); err != nil {
+				c.t.Fatal(err)
+			}
+		},
+		"a bad checksum": func(c *computer) {
+			c.file(filepath.Join(c.release, assetName()), "something else")
+		},
+		// The release of an older version, uploaded again under the new tag.
+		"an old release under a new tag": func(c *computer) {
+			c.copy(builds.old, filepath.Join(c.release, assetName()))
+			c.file(filepath.Join(c.release, "VERSION"), doctor.AgentVersion+"\n")
+			c.sign()
+		},
+		"a signed program that is not the expected agent": func(c *computer) {
+			c.copy(builds.old, filepath.Join(c.release, assetName()))
+			c.sign()
+		},
+		"a broken download":     func(c *computer) { c.cutShort = assetName() },
+		"no release":            func(c *computer) { c.release = c.t.TempDir() },
+		"a failed Python setup": func(c *computer) { c.env = append(c.env, "FAKE_UV_FAIL=1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newComputer(t)
+			spoil(c)
+
+			out, err := c.scan(c.installed)
+
+			c.ranOn(doctor.AgentVersion, out, err)
+			if got := c.version(); got != doctor.AgentVersion {
+				t.Fatalf("installed version %s", got)
+			}
+			told := "EdgeMason could not update itself, so this test runs on version " + doctor.AgentVersion + "."
+			if !strings.Contains(out, told) {
+				t.Fatalf("not told: %s", out)
+			}
+			c.noLeftovers()
+		})
+	}
+}
+
+// noLeftovers checks that an update that failed left no half of the new version.
+func (c *computer) noLeftovers() {
+	c.t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(c.installed))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".new-") {
+			c.t.Errorf("left behind: %s", entry.Name())
+		}
+	}
+	if _, err := os.Stat(c.data("versions", newVersion)); !os.IsNotExist(err) {
+		c.t.Errorf("half a setup of the new version is left: %v", err)
+	}
+}
+
+func (c *computer) data(elem ...string) string {
+	root := filepath.Join(c.home, ".local", "share", "edgemason")
+	if runtime.GOOS == "windows" {
+		root = filepath.Join(c.home, "AppData", "Local", "edgemason")
+	}
+	return filepath.Join(append([]string{root}, elem...)...)
+}
+
+func (c *computer) assertNothingDownloaded() {
+	c.t.Helper()
+	if len(c.downloads) != 0 {
+		c.t.Fatalf("downloaded %v", c.downloads)
+	}
+}
+
+func TestAServerNamingAnOlderOrNoVersionChangesNothing(t *testing.T) {
+	for _, expected := range []string{"0.0.9", doctor.AgentVersion, "", "99.0.0/../../evil"} {
+		t.Run(expected, func(t *testing.T) {
+			c := newComputer(t)
+			c.expected = expected
+
+			out, err := c.scan(c.installed)
+
+			c.ranOn(doctor.AgentVersion, out, err)
+			c.assertNothingDownloaded()
+		})
+	}
+}
+
+func TestABuildThatWasNotInstalledIsLeftAlone(t *testing.T) {
+	c := newComputer(t)
+	checkout := filepath.Join(t.TempDir(), exeName("edgemason-agent"))
+	c.copy(builds.old, checkout)
+
+	out, err := c.scan(checkout)
+
+	c.ranOn(doctor.AgentVersion, out, err)
+	c.assertNothingDownloaded()
+}
+
+// interrupt runs a test on the old agent that stops with one model not uploaded.
+func (c *computer) interrupt() {
+	c.t.Helper()
+	c.expected, c.failing = doctor.AgentVersion, "PUT candidates/int8_full"
+	if out, err := c.scan(c.installed); err == nil {
+		c.t.Fatalf("the test was not interrupted: %s", out)
+	}
+	c.expected, c.failing = newVersion, ""
+}
+
+func TestAResumedTestDoesNotUpdate(t *testing.T) {
+	c := newComputer(t)
+	c.interrupt()
+
+	out, err := c.scan(c.installed)
+
+	c.ranOn(doctor.AgentVersion, out, err)
+	c.assertNothingDownloaded()
+}
+
+func TestAResumedTestFinishesOnTheVersionItStartedWith(t *testing.T) {
+	for name, upgrade := range map[string]func(*computer){
+		// Another test updated the agent in the meantime.
+		"after a self-update": func(c *computer) {
+			if err := os.RemoveAll(c.data("jobs")); err != nil {
+				c.t.Fatal(err)
+			}
+			c.uploaded, c.calls = map[string]bool{}, nil
+			if out, err := c.scan(c.installed); err != nil || c.version() != newVersion {
+				c.t.Fatalf("update: %v: %s", err, out)
+			}
+		},
+		// The user ran the install command again.
+		"after the install command": func(c *computer) {
+			c.copy(builds.newer, c.installed)
+			if out, err := c.run(c.installed, "setup-scan", "--prepare"); err != nil {
+				c.t.Fatalf("install: %v: %s", err, out)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newComputer(t)
+			c.interrupt()
+			started := c.data("jobs")
+			saved := c.t.TempDir()
+			if err := os.CopyFS(saved, os.DirFS(started)); err != nil {
+				c.t.Fatal(err)
+			}
+			upgrade(c)
+			// Put the interrupted test back, as it was.
+			if err := os.RemoveAll(started); err != nil {
+				c.t.Fatal(err)
+			}
+			if err := os.CopyFS(started, os.DirFS(saved)); err != nil {
+				c.t.Fatal(err)
+			}
+			c.uploaded = map[string]bool{"inputs": true, "fp32": true, "int8_k1": true, "int8_k2": true, "int8_k4": true}
+			c.calls = nil
+
+			out, err := c.scan(c.installed)
+
+			if err != nil {
+				t.Fatalf("scan: %v: %s", err, out)
+			}
+			if got := c.uploadedBy(); !slices.Equal(got, []string{doctor.AgentVersion}) {
+				t.Fatalf("uploaded by %v: %s", got, out)
+			}
+			if got := c.version(); got != newVersion {
+				t.Fatalf("installed version %s", got)
+			}
+		})
 	}
 }
