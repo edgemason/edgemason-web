@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import logging
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import time
@@ -44,6 +45,15 @@ def job_prefix(job_id: int, created_at: datetime) -> str:
     """
     created_us = (created_at - datetime(1970, 1, 1, tzinfo=UTC)) // timedelta(microseconds=1)
     return f"{job_id}-{created_us}/"
+
+
+_KEY_OF_A_JOB = re.compile(r"(([1-9][0-9]*)-(?:0|[1-9][0-9]*)/).*", re.DOTALL)
+
+
+def parse_job_key(key: str) -> tuple[int, str] | None:
+    """The job ID and `job_prefix` of a key, or None for a key of any other form."""
+    match = _KEY_OF_A_JOB.fullmatch(key)
+    return (int(match[2]), match[1]) if match else None
 
 
 def inputs_key(job: Job) -> str:
@@ -249,9 +259,11 @@ class S3Storage:
         try:
             self.client.head_object(Bucket=self.bucket, Key=key)
         except ClientError as exc:
-            if exc.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
-                return False
-            raise
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] != 404:
+                raise
+            # A missing bucket answers the same here; listing it raises its own error.
+            self.client.list_objects_v2(Bucket=self.bucket, MaxKeys=1)
+            return False
         return True
 
     def _list(self, prefix: str) -> list[str]:
@@ -272,6 +284,15 @@ class S3Storage:
 
 
 Storage = LocalStorage | S3Storage
+
+
+async def download_if_stored(
+    storage: Storage, key: str, filename: str, *, missing: ProblemError
+) -> Response:
+    """The download of a stored file; `missing` is raised if there is none."""
+    if not await storage.exists(key):
+        raise missing
+    return storage.download_response(key, filename)
 
 
 def make_storage(settings: Settings) -> Storage:

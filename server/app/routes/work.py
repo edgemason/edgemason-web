@@ -19,7 +19,7 @@ from app.jobs.rank import finalize_if_done
 from app.jobs.state import ACTIVE_JOB_STATUSES
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
-from app.storage import Storage, inputs_key
+from app.storage import Storage, download_if_stored, inputs_key
 
 router = APIRouter(prefix="/api/v1", tags=["work"])
 logger = logging.getLogger(__name__)
@@ -274,10 +274,13 @@ async def download_work_artifact(
     ).scalar_one_or_none()
     if cand is None or not cand.artifact_path:
         raise ProblemError(404, "candidate_not_found", "Candidate artifact not found")
-    storage = request.app.state.storage
-    if not await storage.exists(cand.artifact_path):
-        raise ProblemError(404, "candidate_not_found", "Candidate artifact file missing")
-    return storage.download_response(cand.artifact_path, f"{cand.recipe}.onnx")
+    await db.commit()  # no transaction held while the storage answers
+    return await download_if_stored(
+        request.app.state.storage,
+        cand.artifact_path,
+        f"{cand.recipe}.onnx",
+        missing=ProblemError(404, "candidate_not_found", "Candidate artifact file missing"),
+    )
 
 
 @router.get("/jobs/{job_id}/inputs")
@@ -287,11 +290,13 @@ async def download_work_inputs(
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     _, job = await _resolve_device_job(request, db, job_id)
-    storage = request.app.state.storage
-    key = inputs_key(job)
-    if not await storage.exists(key):
-        raise ProblemError(404, "inputs_not_found", "Test images for this job are not on the server")
-    return storage.download_response(key, "inputs.npy")
+    await db.commit()  # no transaction held while the storage answers
+    return await download_if_stored(
+        request.app.state.storage,
+        inputs_key(job),
+        "inputs.npy",
+        missing=ProblemError(404, "inputs_not_found", "Test images for this job are not on the server"),
+    )
 
 
 @router.post("/jobs/{job_id}/candidates/{candidate_id}/measurement", status_code=202)

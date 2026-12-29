@@ -116,3 +116,23 @@ def test_a_failed_download_still_removes_the_object(fake_s3, monkeypatch, capsys
     assert "FAILED  download: HTTP 403" in output
     assert list(bucket.objects.all()) == []
     _assert_no_credentials(output)
+
+
+def test_the_object_is_large_enough_to_be_uploaded_in_parts(fake_s3, monkeypatch):
+    from app import check_storage
+    from app.storage import S3Storage
+
+    bucket = _bucket(fake_s3)
+    for name, value in _environment(fake_s3, bucket.name).items():
+        monkeypatch.setenv(name, value)
+    tags = []
+    real_delete = S3Storage.delete
+
+    async def _note_then_delete(storage, keys):
+        tags.extend(bucket.Object(key).e_tag for key in keys)
+        await real_delete(storage, keys)
+
+    monkeypatch.setattr(S3Storage, "delete", _note_then_delete)
+
+    assert check_storage.main() == 0
+    assert tags and all(tag.endswith('-1"') for tag in tags), tags  # one part

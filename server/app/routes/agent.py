@@ -120,13 +120,14 @@ async def get_scan_job(job_id: int, request: Request, db: AsyncSession = Depends
         "ram_available_mb": await _device_ram_available_mb(db, job.device_id),
         "max_model_bytes": cfg.max_model_upload_bytes,
         "max_inputs_bytes": cfg.max_inputs_upload_bytes,
-        "inputs_uploaded": await request.app.state.storage.exists(inputs_key(job)),
         "candidates": [
             {"recipe": c.recipe, "status": c.status, "uploaded": c.artifact_path is not None}
             for c in candidates
         ],
     }
+    # Ends the lock on the job row (it was marked as seen) before the storage is asked.
     await db.commit()
+    response["inputs_uploaded"] = await request.app.state.storage.exists(inputs_key(job))
     return response
 
 
@@ -246,10 +247,10 @@ async def put_candidate(
     """A built model with its accuracy. Sending it again changes nothing."""
     storage = request.app.state.storage
     job = await _resolve_scan_job(request, db, job_id)
+    open_now = any(c.recipe == recipe and _is_open(c) for c in await _job_candidates(db, job.id))
+    await db.commit()  # no lock and no connection held for the storage, or while the file arrives
     if not await storage.exists(inputs_key(job)):
         raise ProblemError(409, "inputs_missing", "Upload the test images first")
-    open_now = any(c.recipe == recipe and _is_open(c) for c in await _job_candidates(db, job.id))
-    await db.commit()  # no lock and no connection held while the file arrives
     if not open_now:
         return {"stored": False}
 
@@ -263,7 +264,7 @@ async def put_candidate(
         # Stored before the job is locked: a large file must not hold a transaction open.
         key = model_key(job, recipe)
         await storage.save(tmp_path, key)
-        referenced = False
+        may_be_referenced = False  # by the database
         try:
             job = await _resolve_scan_job(request, db, job_id, lock=True)  # cancelled meanwhile?
             candidates = await _job_candidates(db, job.id)
@@ -275,10 +276,12 @@ async def put_candidate(
             cand.accuracy, cand.accuracy_top5, cand.accuracy_drop = accuracy, top5, drop
             first = _mark_running(job)
             completed = is_scan_complete(candidates)
+            await db.flush()  # a refusal of the row itself shows here, before the commit
+            # A commit that raises may still have happened. Cleanup removes a real leftover.
+            may_be_referenced = True
             await db.commit()
-            referenced = True
         finally:
-            if not referenced:
+            if not may_be_referenced:
                 await db.rollback()  # let go of the lock before going to the storage
                 await _drop_unused(storage, key)
     finally:

@@ -271,6 +271,8 @@ Use `local` on your laptop. Use `s3` on a host that wipes its disk on restart. `
 
 Changing `STORAGE_BACKEND` moves nothing: files already saved are not copied, so their downloads stop working until you change it back.
 
+> **Never point a copy of your database at the production bucket.** A restore or a database branch keeps job IDs and creation times, so its server sees the same files as its own, and its cleanup deletes them.
+
 ### Using a bucket
 
 1. Create a bucket, and an access key that may read, write, list and delete in it.
@@ -288,12 +290,12 @@ Changing `STORAGE_BACKEND` moves nothing: files already saved are not copied, so
    ```bash
    cd server && uv run python -m app.check_storage
    ```
-   It uploads, downloads by a signed link, lists and deletes one small object under `check/`. It needs no database and no running server, prints no keys or links, and tries the bucket even while `STORAGE_BACKEND` is still `local`. Success is four `ok` lines. Otherwise it names the step that failed and the reason, and exits with status 1.
+   It uploads, downloads by a signed link, lists and deletes one object under `check/`, large enough (8 MiB) to be uploaded in parts as a model is. It needs no database and no running server, prints no keys or links, and tries the bucket even while `STORAGE_BACKEND` is still `local`. Success is four `ok` lines. Otherwise it names the step that failed and the reason, and exits with status 1.
 
 ### Neon Free limits
 
 - 5 GB of storage and 5 GB of network transfer per project per month ([plans](https://neon.com/docs/introduction/plans)). The transfer is shared with Postgres, and every download by a Pi or a browser counts against it.
-- Bucket lifecycle rules are not enforced ([compatibility](https://neon.com/docs/storage/s3-compatibility)). EdgeMason does not rely on them: the server's own cleanup deletes files.
+- Bucket lifecycle rules are not enforced ([compatibility](https://neon.com/docs/storage/s3-compatibility)). EdgeMason does not rely on them: the server's own cleanup deletes files. One thing it cannot delete: an upload killed midway (the server stopped, for example) can leave an incomplete multipart upload, which the service does not expire.
 - If Neon is also your database, point frequent health checks at [`/livez`](#health-checks).
 
 ## What the Server Keeps
@@ -315,7 +317,9 @@ Stored files are named by job ID and the time the job was created: `<job id>-<cr
 
 Cleanup does delete temporary uploads older than `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS`, which includes unused uploads from the old upload form. The migration marks every test that was still `pending` or `running` as `failed`, because it has to be started again.
 
-The creation time keeps databases that share an `ARTIFACT_DIR` or a bucket from deleting or replacing each other's files. Files of a job that is not in the server's database are left alone and logged as `cleanup_failed`.
+The creation time keeps separate databases that share an `ARTIFACT_DIR` or a bucket from deleting or replacing each other's files. It does **not** protect against a copy of the same database: a restore or a database branch keeps the IDs and times, so never point a copy at the production bucket. Files of a job that is not in the server's database are left alone and logged as `cleanup_failed`.
+
+Finish or cancel running tests before you upgrade: their test images are stored under the old path, which the new version does not read.
 
 ### Upgrading a development database
 

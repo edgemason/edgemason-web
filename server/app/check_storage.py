@@ -2,7 +2,8 @@
 
     cd server && uv run python -m app.check_storage
 
-Uploads, downloads by a signed link, lists and deletes one object under `check/`. It reads the
+Uploads, downloads by a signed link, lists and deletes one object under `check/`. The object is
+large enough to be uploaded in parts, as a model is. It reads the
 server's settings, whatever STORAGE_BACKEND says, and needs no database. Nothing it prints
 holds a key or a signed link, so it never prints an error's own message.
 """
@@ -17,70 +18,74 @@ import tempfile
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from boto3.s3.transfer import TransferConfig
+
 from app.config import get_settings
 from app.storage import S3Storage
 
 PREFIX = "check/"  # the server's cleanup touches no key under it
-CONTENT = b"EdgeMason storage check\n"
+# From this size on, boto3 uploads in parts.
+OBJECT_BYTES = TransferConfig().multipart_threshold
 TIMEOUT_S = 60
 
 
-class Wrong(Exception):
+class CheckFailed(Exception):
     """The bucket answered, but not as the server needs. The message is ours, so it is printed."""
 
 
 def _reason(error: BaseException) -> str:
     """What went wrong, without the error's message: that can quote a link or a key."""
-    last = error
+    innermost = error
     while error is not None:
-        if isinstance(error, Wrong):
+        if isinstance(error, CheckFailed):
             return str(error)
         if isinstance(error, HTTPError):
             return f"HTTP {error.code}"
         answer = getattr(error, "response", None)
         if isinstance(answer, dict):  # the bucket's own error code
             return str(answer.get("Error", {}).get("Code"))
-        last, error = error, error.__cause__ or error.__context__
-    return type(last).__name__
+        innermost, error = error, error.__cause__ or error.__context__
+    return type(innermost).__name__
 
 
-def _download(url: str, filename: str) -> None:
+def _download(url: str, filename: str, content: bytes) -> None:
     with urlopen(url, timeout=TIMEOUT_S) as answer:
-        if answer.read() != CONTENT:
-            raise Wrong("the file came back changed")
+        if answer.read() != content:
+            raise CheckFailed("the file came back changed")
         if filename not in answer.headers.get("Content-Disposition", ""):
-            raise Wrong("the link did not set the file name")
+            raise CheckFailed("the link did not set the file name")
 
 
 async def _check(storage: S3Storage) -> bool:
     filename = f"{secrets.token_hex(8)}.txt"
     key = PREFIX + filename
+    content = secrets.token_bytes(OBJECT_BYTES)
 
     async def upload() -> None:
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / filename
-            source.write_bytes(CONTENT)
+            source.write_bytes(content)
             await storage.save(source, key)
 
     async def download() -> None:
         link = storage.download_response(key, filename).headers["location"]
-        await asyncio.to_thread(_download, link, filename)
+        await asyncio.to_thread(_download, link, filename, content)
 
-    async def list_() -> None:
+    async def find_in_list() -> None:
         if key not in await storage.list_keys(PREFIX):
-            raise Wrong("the object is not in the list")
+            raise CheckFailed("the object is not in the list")
 
     async def delete() -> None:
         await storage.delete([key])
         if await storage.exists(key):
-            raise Wrong("the object is still there")
+            raise CheckFailed("the object is still there")
 
-    uploaded = deleted = False
+    upload_succeeded = delete_succeeded = False
     try:
         for name, step in (
             ("upload", upload),
             ("download", download),
-            ("list", list_),
+            ("list", find_in_list),
             ("delete", delete),
         ):
             try:
@@ -89,11 +94,11 @@ async def _check(storage: S3Storage) -> bool:
                 print(f"FAILED  {name}: {_reason(error)}")
                 return False
             print(f"ok      {name}")
-            uploaded = True
-            deleted = name == "delete"
+            upload_succeeded = True
+            delete_succeeded = name == "delete"
         return True
     finally:
-        if uploaded and not deleted:
+        if upload_succeeded and not delete_succeeded:
             try:
                 await storage.delete([key])
             except Exception:

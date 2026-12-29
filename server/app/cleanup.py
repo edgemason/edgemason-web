@@ -8,7 +8,6 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 import logging
 from pathlib import Path
-import re
 import sys
 
 from sqlalchemy import select
@@ -19,11 +18,9 @@ from app.jobs.job_events import log_job_finished
 from app.jobs.state import ACTIVE_JOB_STATUSES, mark_failed
 from app.logs import log_event
 from app.models import Job, JobCandidate
-from app.storage import Storage, inputs_key, job_prefix, sweep_stale_tmp
+from app.storage import Storage, inputs_key, job_prefix, parse_job_key, sweep_stale_tmp
 
 logger = logging.getLogger(__name__)
-
-_JOB_SEGMENT = re.compile(r"([1-9][0-9]*)-(?:0|[1-9][0-9]*)")
 
 # A measurement the Pi is still finishing after a cancel needs its model a little longer.
 UNMEASURED_KEPT_FOR = timedelta(days=1)
@@ -44,18 +41,17 @@ def _log_failed(message: str, job_id: int | None = None) -> None:
 
 
 async def _delete_inputs(storage: Storage, job: Job) -> None:
-    """The test images are only needed while the job runs."""
-    key = inputs_key(job)
-    if await storage.exists(key):
-        await storage.delete([key])
-        _log_deleted(job.id, "job_ended")
+    """The test images are only needed while the job runs. Call only if they are stored."""
+    await storage.delete([inputs_key(job)])
+    _log_deleted(job.id, "job_ended")
 
 
 async def job_ended(storage: Storage, job: Job, candidates: Iterable[JobCandidate]) -> None:
     """Call once, after the commit that ends a job."""
     log_job_finished(job, candidates)
     try:
-        await _delete_inputs(storage, job)
+        if await storage.exists(inputs_key(job)):
+            await _delete_inputs(storage, job)
     except Exception:  # the answer to the request still stands; the hourly cleanup tries again
         _log_failed("Could not delete the test images", job.id)
 
@@ -92,10 +88,10 @@ async def _tidy_job_files(
     session_maker: async_sessionmaker[AsyncSession],
     storage: Storage,
     job_id: int,
-    segment: str,
+    prefix: str,
     keys: list[str],
 ) -> None:
-    """`keys` are the files whose first segment is `segment`, of the job `job_id`."""
+    """`keys` are the stored files under `prefix`, of the job `job_id`."""
     async with session_maker() as db:
         job = (await db.execute(select(Job).where(Job.id == job_id))).scalar_one_or_none()
     # Perhaps the server points at the wrong database, or shares its storage with
@@ -103,25 +99,24 @@ async def _tidy_job_files(
     if job is None:
         _log_failed("Left files alone: their job is not in the database", job_id)
         return
-    if job_prefix(job.id, job.created_at) != f"{segment}/":
+    if job_prefix(job.id, job.created_at) != prefix:
         _log_failed("Left files alone: their job was created at another time", job_id)
         return
     if job.status in ACTIVE_JOB_STATUSES:
         return
-    await _delete_inputs(storage, job)
+    if inputs_key(job) in keys:
+        await _delete_inputs(storage, job)
     if job.finished_at is not None and job.finished_at <= datetime.now(UTC) - UNMEASURED_KEPT_FOR:
         remaining = [key for key in keys if key != inputs_key(job)]
         await _delete_unmeasured(session_maker, storage, job_id, remaining)
 
 
-def _by_job_segment(keys: Iterable[str]) -> dict[tuple[int, str], list[str]]:
+def _by_job(keys: Iterable[str]) -> dict[tuple[int, str], list[str]]:
     """The keys laid out as this server writes them, by job. Any other key is not ours to touch."""
     jobs: dict[tuple[int, str], list[str]] = {}
     for key in keys:
-        segment, slash, _ = key.partition("/")
-        match = _JOB_SEGMENT.fullmatch(segment)
-        if slash and match:
-            jobs.setdefault((int(match[1]), segment), []).append(key)
+        if job := parse_job_key(key):
+            jobs.setdefault(job, []).append(key)
     return jobs
 
 
@@ -167,13 +162,13 @@ async def run_cleanup(
             _log_failed("Could not close an unfinished job", job_id)
 
     try:
-        stored = _by_job_segment(await storage.list_keys())
+        stored = _by_job(await storage.list_keys())
     except Exception:
         _log_failed("Could not list the stored files")
         stored = {}
-    for (job_id, segment), keys in sorted(stored.items()):
+    for (job_id, prefix), keys in sorted(stored.items()):
         try:
-            await _tidy_job_files(session_maker, storage, job_id, segment, keys)
+            await _tidy_job_files(session_maker, storage, job_id, prefix, keys)
         except Exception:
             _log_failed("Could not tidy a job's files", job_id)
 

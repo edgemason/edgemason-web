@@ -3,6 +3,8 @@
 import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
+import io
 import logging
 import re
 import time
@@ -12,12 +14,14 @@ from botocore.awsrequest import AWSResponse
 from botocore.exceptions import EndpointConnectionError
 from httpx import AsyncClient
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import storage as storage_module
+from app.logs import setup_logging
 from app.models import Job, JobCandidate
 from app.storage import StorageUnavailable, job_prefix
-from tests.conftest import both_backends
+from tests.conftest import both_backends, set_auth_user
 from tests.job_seed import auth, put_file, seed_job
 from tests.test_receive_results import Computer, detail, start_test
 
@@ -328,3 +332,101 @@ async def test_the_s3_secret_is_never_logged(
     logged = "\n".join(capture_json_logs.raw_lines)
     assert capture_json_logs.events("storage_failed") and "botocore" in logged
     assert app_instance.state.settings.s3_secret_access_key not in logged
+
+
+@both_backends
+@pytest.mark.asyncio
+async def test_a_model_is_kept_when_the_outcome_of_its_commit_is_unknown(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+    storage = app_instance.state.storage
+    real_save, real_commit = storage.save, AsyncSession.commit
+
+    async def _commit_then_lose_the_answer(session: AsyncSession) -> None:
+        await real_commit(session)
+        raise ConnectionError("connection lost during commit")
+
+    async def _break_the_next_commit(src_path, key) -> None:
+        await real_save(src_path, key)
+        monkeypatch.setattr(AsyncSession, "commit", _commit_then_lose_the_answer)
+
+    monkeypatch.setattr(storage, "save", _break_the_next_commit)
+
+    with pytest.raises(ConnectionError):
+        await computer.put_model("fp32")
+    monkeypatch.undo()
+
+    key = (await candidate_row(app_instance, computer.job_id, "fp32")).artifact_path
+    assert key is not None and await storage.exists(key)
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_no_transaction_is_open_while_the_bucket_is_asked(
+    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transaction left open would hold its row locks for as long as the bucket takes."""
+    computer, _ = await start_test(client)
+    await computer.put_inputs()
+    _, pi_token, job_id, (cand_id,) = await seed_job(client, app_instance, ["completed"], user="bob")
+    set_auth_user(app_instance, "bob")
+    storage = app_instance.state.storage
+    real_exists = storage.exists
+    open_transactions = []
+
+    async def _count_open_transactions(key: str) -> bool:
+        async with app_instance.state.engine.connect() as conn:
+            query = text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND state LIKE 'idle in transaction%'"
+            )
+            open_transactions.append((await conn.execute(query)).scalar_one())
+        return await real_exists(key)
+
+    monkeypatch.setattr(storage, "exists", _count_open_transactions)
+
+    for call in (
+        lambda: client.get(f"/api/v1/agent/jobs/{computer.job_id}", headers=auth(computer.token)),
+        lambda: computer.put_model("fp32"),
+        lambda: client.get(
+            f"/api/v1/jobs/{job_id}/candidates/{cand_id}/artifact", headers=auth(pi_token)
+        ),
+        lambda: client.get(f"/api/v1/jobs/{job_id}/inputs", headers=auth(pi_token)),
+        lambda: client.get(f"/api/v1/jobs/{job_id}/candidates/{cand_id}/download"),
+    ):
+        open_transactions.clear()
+        assert (await call()).status_code == 200
+        assert open_transactions == [0]
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_a_bucket_that_is_not_there_is_not_a_missing_file(app_instance) -> None:
+    storage = app_instance.state.storage
+    storage.bucket = "no-such-bucket"
+
+    with pytest.raises(StorageUnavailable):
+        await storage.exists("1-5/inputs.npy")
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_the_bucket_libraries_log_no_credentials_at_debug(app_instance) -> None:
+    settings = app_instance.state.settings
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    stream = io.StringIO()
+    try:
+        setup_logging(replace(settings, log_level="DEBUG"))
+        root.addHandler(logging.StreamHandler(stream))
+        storage = app_instance.state.storage
+        await storage.list_keys()  # a signed request
+        storage.download_response("1-5/inputs.npy", "inputs.npy")  # a signed link
+    finally:
+        root.handlers[:], root.level = handlers, level
+
+    logged = stream.getvalue()
+    assert settings.s3_access_key_id not in logged
+    assert "Signature" not in logged
