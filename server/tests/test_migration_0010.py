@@ -11,7 +11,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import get_settings
-from tests.local_only import require_local_database
+from tests.database_guard import app_database_urls, require_test_database
 
 SERVER_DIR = Path(__file__).resolve().parents[1]
 REASON = (
@@ -37,7 +37,7 @@ async def scratch_db_url():
 
 
 def _alembic(url: str, *args: str) -> None:
-    require_local_database(url)
+    require_test_database(url, app_database_urls())
     res = subprocess.run(
         [sys.executable, "-m", "alembic", *args],
         cwd=SERVER_DIR,

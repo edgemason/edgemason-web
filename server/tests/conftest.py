@@ -15,8 +15,29 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
-# Before app.main builds its app on import: server/.env may name the real bucket.
+from tests.database_guard import (
+    APP_URL_KEPT,
+    ENV_TEST_FILE,
+    NoTestDatabase,
+    app_database_urls,
+    choose_test_database,
+    require_test_database,
+)
+
+# Everything here runs before the app is imported, which reads server/.env: that file
+# may name the real bucket and the real database.
 os.environ["STORAGE_BACKEND"] = "local"
+try:
+    _test_url = choose_test_database(os.environ, ENV_TEST_FILE)
+    require_test_database(_test_url, app_database_urls())
+    _refusal = None
+except NoTestDatabase as refusal:
+    # An address that leads nowhere, until pytest_configure stops the run.
+    _test_url, _refusal = "postgresql+asyncpg://nobody@127.0.0.1:1/none", str(refusal)
+os.environ.setdefault(APP_URL_KEPT, os.environ.get("DATABASE_URL", ""))
+os.environ["DATABASE_URL"] = _test_url
+if _refusal is None:
+    os.environ["TEST_DATABASE_URL"] = _test_url
 
 from app.auth import current_user
 from app.auth.upsert import upsert_user
@@ -24,7 +45,6 @@ from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.main import create_app
 from app.ratelimit import InMemorySlidingWindow
-from tests.local_only import NotLocalDatabase, require_local_database
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENT_DIR = REPO_ROOT / "agent"
@@ -40,10 +60,8 @@ FAKE_S3 = {
 
 def pytest_configure() -> None:
     """Runs before any test or fixture, so nothing has reached the database yet."""
-    try:
-        require_local_database(get_settings().database_url)
-    except NotLocalDatabase as refusal:
-        pytest.exit(str(refusal), returncode=pytest.ExitCode.USAGE_ERROR)
+    if _refusal:
+        pytest.exit(_refusal, returncode=pytest.ExitCode.USAGE_ERROR)
     # Never cloud storage, whatever the environment or server/.env says.
     os.environ["STORAGE_BACKEND"] = "local"
     for name in [n for n in os.environ if n.startswith(("EDGEMASON_S3_", "AWS_"))]:

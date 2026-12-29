@@ -405,6 +405,11 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
   ```bash
   mise run server:test
   ```
+  The tests **empty** the database they are given, so they use `TEST_DATABASE_URL` only, never `DATABASE_URL`, and stop if it is not set. Set it in the environment or in `server/.env.test` (git-ignored). A remote one, such as a Neon branch made for tests, must not be on the server `DATABASE_URL` points to. Migrate it first:
+  ```bash
+  cd server && DATABASE_URL="<the test database>" uv run alembic upgrade head
+  ```
+  The tests always use local or fake storage, never your bucket.
 - **Scan pipeline:**
   ```bash
   mise run pipeline:test
