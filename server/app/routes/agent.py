@@ -27,7 +27,7 @@ from app.jobs.rank import (
 from app.jobs.state import ACTIVE_JOB_STATUSES, is_scan_complete, mark_failed
 from app.security import hash_scan_token
 from app.storage import (
-    LocalStorage,
+    Storage,
     StorageUnavailable,
     inputs_key,
     model_key,
@@ -224,7 +224,7 @@ async def _has_model(db: AsyncSession, job_id: int) -> bool:
     return any(c.artifact_path is not None for c in await _job_candidates(db, job_id))
 
 
-async def _drop_unused(storage: LocalStorage, key: str) -> None:
+async def _drop_unused(storage: Storage, key: str) -> None:
     try:
         await storage.delete([key])
     except StorageUnavailable:

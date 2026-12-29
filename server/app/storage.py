@@ -1,4 +1,4 @@
-"""Where job files live, and the temporary files of uploads (spec P11 §5.1, §5.2)."""
+"""Where job files live, and the temporary files of uploads (spec P11 §5.1, §5.2, §5.6)."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -9,14 +9,21 @@ import secrets
 import shutil
 import time
 
+import boto3
+from boto3.exceptions import Boto3Error
+from botocore.config import Config
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Response, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
+from app.config import Settings
 from app.errors import ProblemError
 from app.models import Job
 
 CHUNK_SIZE = 1024 * 1024  # 1 MiB streaming buffer for bounded memory during uploads
+LINK_VALID_S = 3600
+BUCKET_PAGE = 1000  # the most keys a bucket lists or deletes in one call
 
 logger = logging.getLogger(__name__)
 
@@ -118,6 +125,15 @@ def _move(src_path: Path, dest: Path) -> None:
     shutil.move(str(src_path), str(dest))
 
 
+async def _off_the_event_loop(operation, *args, failures: tuple[type[Exception], ...]):
+    """Run a blocking storage operation in a thread. Its failure is the client's 503."""
+    try:
+        return await asyncio.to_thread(operation, *args)
+    except failures as exc:
+        logger.warning("File storage failed", exc_info=True, extra={"event": "storage_failed"})
+        raise StorageUnavailable() from exc
+
+
 class LocalStorage:
     """Job files on this machine's disk: a key is a path under the artifact folder.
 
@@ -147,13 +163,7 @@ class LocalStorage:
         )
 
     async def _run(self, operation, *args):
-        try:
-            return await asyncio.to_thread(operation, *args)
-        except OSError as exc:
-            logger.warning(
-                "File storage failed", exc_info=True, extra={"event": "storage_failed"}
-            )
-            raise StorageUnavailable() from exc
+        return await _off_the_event_loop(operation, *args, failures=(OSError,))
 
     def _list(self, prefix: str) -> list[str]:
         keys = []
@@ -176,3 +186,95 @@ class LocalStorage:
                     folder.rmdir()
                 except OSError:  # not empty
                     break
+
+
+class S3Storage:
+    """Job files in a bucket of an S3-compatible service. Downloads go straight from it."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.bucket = settings.s3_bucket
+        # Everything is given here, so nothing of the machine's own AWS setup decides
+        # where the files go. Making the client contacts nothing.
+        self.client = boto3.session.Session().client(
+            "s3",
+            endpoint_url=settings.s3_endpoint_url,
+            region_name=settings.s3_region,
+            aws_access_key_id=settings.s3_access_key_id,
+            aws_secret_access_key=settings.s3_secret_access_key,
+            config=Config(
+                signature_version="s3v4",
+                s3={"addressing_style": "path"},
+                # Other services than AWS do not all take the newer checksums.
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+                # The only retries: a busy service answers 503 SlowDown.
+                retries={"mode": "standard", "total_max_attempts": 3},
+            ),
+        )
+
+    async def save(self, src_path: Path, key: str) -> None:
+        """Store the file under the key, in parts if it is large."""
+        await self._run(self.client.upload_file, str(src_path), self.bucket, key)
+
+    async def exists(self, key: str) -> bool:
+        return await self._run(self._exists, key)
+
+    async def list_keys(self, prefix: str = "") -> list[str]:
+        return await self._run(self._list, prefix)
+
+    async def delete(self, keys: list[str]) -> None:
+        """A key that is not there is no error."""
+        await self._run(self._delete, keys)
+
+    def download_response(self, key: str, filename: str) -> Response:
+        """A redirect to a signed link, new each time. Signing contacts nothing."""
+        url = self.client.generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": self.bucket,
+                "Key": key,
+                "ResponseContentDisposition": f'attachment; filename="{filename}"',
+                "ResponseContentType": "application/octet-stream",
+            },
+            ExpiresIn=LINK_VALID_S,
+        )
+        return RedirectResponse(url, status_code=302)
+
+    async def _run(self, operation, *args):
+        return await _off_the_event_loop(
+            operation, *args, failures=(BotoCoreError, ClientError, Boto3Error, OSError)
+        )
+
+    def _exists(self, key: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=key)
+        except ClientError as exc:
+            if exc.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+                return False
+            raise
+        return True
+
+    def _list(self, prefix: str) -> list[str]:
+        pages = self.client.get_paginator("list_objects_v2").paginate(
+            Bucket=self.bucket, Prefix=prefix
+        )
+        return [item["Key"] for page in pages for item in page.get("Contents", [])]
+
+    def _delete(self, keys: list[str]) -> None:
+        for start in range(0, len(keys), BUCKET_PAGE):
+            objects = [{"Key": key} for key in keys[start : start + BUCKET_PAGE]]
+            answer = self.client.delete_objects(
+                Bucket=self.bucket, Delete={"Objects": objects, "Quiet": True}
+            )
+            # The call succeeds even when some of the objects are still there.
+            if errors := answer.get("Errors"):
+                raise ClientError({"Error": errors[0]}, "DeleteObjects")
+
+
+Storage = LocalStorage | S3Storage
+
+
+def make_storage(settings: Settings) -> Storage:
+    if settings.storage_backend == "s3":
+        return S3Storage(settings)
+    return LocalStorage(settings.artifact_dir)

@@ -16,7 +16,7 @@ from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
 from app.routes import agent, devices, jobs, pairing, reports, work
 from app.schema import load_report_validator
-from app.storage import LocalStorage, ensure_artifact_dirs
+from app.storage import ensure_artifact_dirs, make_storage
 
 
 def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> FastAPI:
@@ -60,7 +60,7 @@ def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> 
 
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
     app.state.settings = cfg
-    app.state.storage = LocalStorage(cfg.artifact_dir)
+    app.state.storage = make_storage(cfg)
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
     app.state.cleanup_task = None
     app.state.worker_stopped_logged = False

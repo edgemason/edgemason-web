@@ -1,7 +1,15 @@
 """All job files go through one storage interface (spec P11 §5.1-§5.3)."""
 
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
+import logging
 import re
+import time
+from urllib.parse import parse_qs, urlsplit
 
+from botocore.awsrequest import AWSResponse
+from botocore.exceptions import EndpointConnectionError
 from httpx import AsyncClient
 import pytest
 from sqlalchemy import select, update
@@ -9,7 +17,8 @@ from sqlalchemy import select, update
 from app import storage as storage_module
 from app.models import Job, JobCandidate
 from app.storage import StorageUnavailable, job_prefix
-from tests.job_seed import auth, seed_job
+from tests.conftest import both_backends
+from tests.job_seed import auth, put_file, seed_job
 from tests.test_receive_results import Computer, detail, start_test
 
 
@@ -25,14 +34,14 @@ async def candidate_row(app, job_id: int, recipe: str) -> JobCandidate:
         return (await db.execute(query)).scalar_one()
 
 
+@both_backends
 @pytest.mark.asyncio
-async def test_the_local_backend_saves_lists_and_deletes(app_instance, tmp_path) -> None:
+async def test_a_backend_saves_lists_and_deletes(app_instance, tmp_path) -> None:
     storage = app_instance.state.storage
     for name, key in (("a", "1-5/inputs.npy"), ("b", "12-5/fp32-00000000.onnx")):
         (tmp_path / name).write_bytes(b"x")
         await storage.save(tmp_path / name, key)
 
-    assert not (tmp_path / "a").exists()  # consumed
     assert await storage.exists("1-5/inputs.npy")
     assert sorted(await storage.list_keys()) == ["1-5/inputs.npy", "12-5/fp32-00000000.onnx"]
     assert await storage.list_keys("1-") == ["1-5/inputs.npy"]
@@ -43,6 +52,7 @@ async def test_the_local_backend_saves_lists_and_deletes(app_instance, tmp_path)
     assert await storage.list_keys() == ["12-5/fp32-00000000.onnx"]
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_files_are_stored_under_the_job_and_its_creation_time(
     client: AsyncClient, app_instance
@@ -62,6 +72,7 @@ async def test_files_are_stored_under_the_job_and_its_creation_time(
     assert (await candidate_row(app_instance, computer.job_id, "fp32")).artifact_path == model
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_a_model_is_saved_without_the_job_locked_and_dropped_if_then_refused(
     client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
@@ -86,6 +97,7 @@ async def test_a_model_is_saved_without_the_job_locked_and_dropped_if_then_refus
     assert (await candidate_row(app_instance, computer.job_id, "fp32")).artifact_path is None
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_of_two_uploads_of_one_model_only_the_first_to_finish_stays(
     client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
@@ -109,17 +121,35 @@ async def test_of_two_uploads_of_one_model_only_the_first_to_finish_stays(
     assert await pi.download((await pi.take_work())["artifact_url"]) == b"the other"
 
 
-def _disk_fails(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _move(*args: object) -> None:
-        raise OSError("disk gone")
+@contextmanager
+def _saving_fails(app) -> Iterator[None]:
+    """Nothing can be written: the disk is gone, or the bucket cannot be reached."""
+    if app.state.settings.storage_backend == "local":
 
-    monkeypatch.setattr(storage_module.shutil, "move", _move)
+        def _move(*args: object) -> None:
+            raise OSError("disk gone")
+
+        with pytest.MonkeyPatch.context() as broken:
+            broken.setattr(storage_module.shutil, "move", _move)
+            yield
+        return
+
+    def _unreachable(**kwargs: object) -> None:
+        raise EndpointConnectionError(endpoint_url=app.state.settings.s3_endpoint_url)
+
+    events = app.state.storage.client.meta.events
+    events.register("before-send.s3.PutObject", _unreachable, unique_id="broken")
+    try:
+        yield
+    finally:
+        events.unregister("before-send.s3.PutObject", unique_id="broken")
 
 
+@both_backends
 @pytest.mark.asyncio
 @pytest.mark.parametrize("what", ["inputs", "model"])
 async def test_a_storage_failure_is_a_503_and_changes_nothing(
-    client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch, what: str
+    client: AsyncClient, app_instance, what: str
 ) -> None:
     computer, _ = await start_test(client)
     if what == "model":
@@ -129,8 +159,7 @@ async def test_a_storage_failure_is_a_503_and_changes_nothing(
         return await (computer.put_inputs() if what == "inputs" else computer.put_model("fp32"))
 
     before = await detail(client, computer)
-    with monkeypatch.context() as broken:
-        _disk_fails(broken)
+    with _saving_fails(app_instance):
         resp = await _upload()
 
     assert (resp.status_code, resp.json()["error"]) == (503, "storage_unavailable")
@@ -139,6 +168,7 @@ async def test_a_storage_failure_is_a_503_and_changes_nothing(
     assert (await _upload()).json() == {"stored": True}  # still open
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_a_download_the_storage_cannot_answer_is_a_503(
     client: AsyncClient, app_instance, monkeypatch: pytest.MonkeyPatch
@@ -173,3 +203,128 @@ async def test_a_row_holding_an_absolute_path_still_downloads(
         resp = await client.get(f"/api/v1/jobs/{job_id}/candidates/{cand_id}/{path}", headers=headers)
         assert (resp.status_code, resp.content) == (200, b"old model")
         assert resp.headers["content-disposition"] == 'attachment; filename="fp32.onnx"'
+
+
+@both_backends
+@pytest.mark.asyncio
+async def test_a_missing_file_is_a_404_on_every_download(client: AsyncClient, app_instance) -> None:
+    _, pi_token, job_id, (cand_id,) = await seed_job(client, app_instance, ["completed"])
+    storage = app_instance.state.storage
+    await storage.delete(await storage.list_keys())
+
+    for path, headers, error in (
+        (f"candidates/{cand_id}/artifact", auth(pi_token), "candidate_not_found"),
+        (f"candidates/{cand_id}/download", {}, "candidate_not_found"),
+        ("inputs", auth(pi_token), "inputs_not_found"),
+    ):
+        resp = await client.get(
+            f"/api/v1/jobs/{job_id}/{path}", headers=headers, follow_redirects=False
+        )
+        assert (resp.status_code, resp.json()["error"]) == (404, error)
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_a_download_redirects_to_a_one_hour_link(client: AsyncClient, app_instance) -> None:
+    _, pi_token, job_id, (cand_id,) = await seed_job(client, app_instance, ["completed"])
+    settings = app_instance.state.settings
+    key = (await candidate_row(app_instance, job_id, "fp32")).artifact_path
+
+    for path, headers in (("artifact", auth(pi_token)), ("download", {})):
+        resp = await client.get(
+            f"/api/v1/jobs/{job_id}/candidates/{cand_id}/{path}",
+            headers=headers,
+            follow_redirects=False,
+        )
+        assert resp.status_code == 302
+        link = urlsplit(resp.headers["location"])
+        # The bucket is in the path, not in the host name.
+        assert f"{link.scheme}://{link.netloc}" == settings.s3_endpoint_url
+        assert link.path == f"/{settings.s3_bucket}/{key}"
+        query = parse_qs(link.query)
+        assert query["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+        assert query["X-Amz-Expires"] == ["3600"]
+        assert query["response-content-disposition"] == ['attachment; filename="fp32.onnx"']
+
+        download = await client.get(resp.headers["location"])
+        assert (download.status_code, download.content) == (200, b"model")
+        assert download.headers["content-disposition"] == 'attachment; filename="fp32.onnx"'
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_a_busy_bucket_is_tried_three_times(app_instance) -> None:
+    storage = app_instance.state.storage
+    tries = []
+
+    class _Body:
+        def stream(self):
+            yield b"<Error><Code>SlowDown</Code><Message>slow down</Message></Error>"
+
+    def _slow_down(request, **kwargs: object) -> AWSResponse:
+        tries.append(request.url)
+        return AWSResponse(request.url, 503, {}, _Body())
+
+    storage.client.meta.events.register("before-send.s3", _slow_down)
+
+    with pytest.raises(StorageUnavailable):
+        await storage.list_keys()
+    assert len(tries) == 3
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_listing_and_deleting_cover_more_than_one_page(app_instance) -> None:
+    storage = app_instance.state.storage
+    keys = [f"1-5/{n:04d}" for n in range(1001)]  # a bucket answers 1000 at a time
+    for key in keys:
+        storage.client.put_object(Bucket=app_instance.state.settings.s3_bucket, Key=key, Body=b"x")
+
+    assert await storage.list_keys("1-") == keys
+    await storage.delete(keys)
+    assert await storage.list_keys() == []
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_bucket_calls_do_not_stop_the_server(app_instance) -> None:
+    storage = app_instance.state.storage
+    await put_file(app_instance, "1-5/inputs.npy", b"x")
+    path = app_instance.state.settings.artifact_dir / "tmp" / "again"
+    path.write_bytes(b"x")
+    storage.client.meta.events.register("before-send.s3", lambda **kwargs: time.sleep(0.3))
+
+    for call in (
+        lambda: storage.save(path, "1-5/again"),
+        lambda: storage.exists("1-5/inputs.npy"),
+        lambda: storage.list_keys(),
+        lambda: storage.delete(["1-5/inputs.npy"]),
+    ):
+        ticks = 0
+
+        async def _tick() -> None:
+            nonlocal ticks
+            while True:
+                await asyncio.sleep(0.02)
+                ticks += 1
+
+        ticker = asyncio.create_task(_tick())
+        await call()
+        ticker.cancel()
+        assert ticks >= 5
+
+
+@pytest.mark.parametrize("storage_backend", ["s3"], indirect=True)
+@pytest.mark.asyncio
+async def test_the_s3_secret_is_never_logged(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    computer, _ = await start_test(client)
+    monkeypatch.setattr(logging.getLogger(), "level", logging.DEBUG)
+
+    with _saving_fails(app_instance):
+        await computer.put_inputs()
+
+    logged = "\n".join(capture_json_logs.raw_lines)
+    assert capture_json_logs.events("storage_failed") and "botocore" in logged
+    assert app_instance.state.settings.s3_secret_access_key not in logged

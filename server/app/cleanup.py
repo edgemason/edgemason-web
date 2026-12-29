@@ -19,7 +19,7 @@ from app.jobs.job_events import log_job_finished
 from app.jobs.state import ACTIVE_JOB_STATUSES, mark_failed
 from app.logs import log_event
 from app.models import Job, JobCandidate
-from app.storage import LocalStorage, inputs_key, job_prefix, sweep_stale_tmp
+from app.storage import Storage, inputs_key, job_prefix, sweep_stale_tmp
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ def _log_failed(message: str, job_id: int | None = None) -> None:
     )
 
 
-async def _delete_inputs(storage: LocalStorage, job: Job) -> None:
+async def _delete_inputs(storage: Storage, job: Job) -> None:
     """The test images are only needed while the job runs."""
     key = inputs_key(job)
     if await storage.exists(key):
@@ -51,7 +51,7 @@ async def _delete_inputs(storage: LocalStorage, job: Job) -> None:
         _log_deleted(job.id, "job_ended")
 
 
-async def job_ended(storage: LocalStorage, job: Job, candidates: Iterable[JobCandidate]) -> None:
+async def job_ended(storage: Storage, job: Job, candidates: Iterable[JobCandidate]) -> None:
     """Call once, after the commit that ends a job."""
     log_job_finished(job, candidates)
     try:
@@ -62,7 +62,7 @@ async def job_ended(storage: LocalStorage, job: Job, candidates: Iterable[JobCan
 
 async def _delete_unmeasured(
     session_maker: async_sessionmaker[AsyncSession],
-    storage: LocalStorage,
+    storage: Storage,
     job_id: int,
     keys: list[str],
 ) -> None:
@@ -90,7 +90,7 @@ async def _delete_unmeasured(
 
 async def _tidy_job_files(
     session_maker: async_sessionmaker[AsyncSession],
-    storage: LocalStorage,
+    storage: Storage,
     job_id: int,
     segment: str,
     keys: list[str],
@@ -126,7 +126,7 @@ def _by_job_segment(keys: Iterable[str]) -> dict[tuple[int, str], list[str]]:
 
 
 async def _close_abandoned(
-    session_maker: async_sessionmaker[AsyncSession], storage: LocalStorage, job_id: int, days: int
+    session_maker: async_sessionmaker[AsyncSession], storage: Storage, job_id: int, days: int
 ) -> None:
     async with session_maker() as db:
         job = (await db.execute(select(Job).where(Job.id == job_id).with_for_update())).scalar_one()
@@ -142,7 +142,7 @@ async def _close_abandoned(
 
 async def run_cleanup(
     session_maker: async_sessionmaker[AsyncSession],
-    storage: LocalStorage,
+    storage: Storage,
     artifact_dir: Path,
     *,
     unfinished_job_days: int = Settings.unfinished_job_days,
@@ -182,7 +182,7 @@ async def run_cleanup(
 
 async def run_cleanup_loop(
     session_maker: async_sessionmaker[AsyncSession],
-    storage: LocalStorage,
+    storage: Storage,
     artifact_dir: Path,
     *,
     unfinished_job_days: int = Settings.unfinished_job_days,

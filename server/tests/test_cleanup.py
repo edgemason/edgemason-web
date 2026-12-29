@@ -16,9 +16,12 @@ from app.cleanup import run_cleanup, run_cleanup_loop
 from app.main import create_app
 from app.models import Job, JobCandidate
 from app.storage import StorageUnavailable, inputs_key
+from tests.conftest import both_backends
 from tests.job_seed import auth, measurement, put_file
 from tests.test_receive_results import Computer, Pi, detail, start_test
 from tests.test_start_test import create_job, job_payload
+
+pytestmark = both_backends
 
 OTHER_RECIPES = ["int8_k1", "int8_k2", "int8_k4", "int8_full"]
 

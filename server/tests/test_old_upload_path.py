@@ -3,6 +3,7 @@
 from httpx import AsyncClient
 import pytest
 
+from tests.conftest import both_backends
 from tests.job_seed import auth, seed_job
 
 
@@ -14,6 +15,7 @@ async def test_the_upload_routes_are_gone(client: AsyncClient, kind: str) -> Non
     assert resp.status_code == 404
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_missing_test_images_are_a_404_for_the_pi(client: AsyncClient, app_instance) -> None:
     _, pi_token, job_id, _ = await seed_job(client, app_instance, ["waiting"])

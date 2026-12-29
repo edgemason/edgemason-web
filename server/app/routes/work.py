@@ -19,7 +19,7 @@ from app.jobs.rank import finalize_if_done
 from app.jobs.state import ACTIVE_JOB_STATUSES
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
-from app.storage import LocalStorage, inputs_key
+from app.storage import Storage, inputs_key
 
 router = APIRouter(prefix="/api/v1", tags=["work"])
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ MAX_CANDIDATE_RETRIES = 3  # first run + 3 retries = 4 attempts max before skipp
 
 
 async def _recover_dead_candidates(
-    db: AsyncSession, device_id: int, now: datetime, storage: LocalStorage
+    db: AsyncSession, device_id: int, now: datetime, storage: Storage
 ) -> None:
     job_ids = list(
         (

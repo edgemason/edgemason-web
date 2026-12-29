@@ -17,7 +17,7 @@ import pytest_asyncio
 import uvicorn
 
 from app.storage import StorageUnavailable
-from tests.conftest import AGENT_DIR, pair_device
+from tests.conftest import AGENT_DIR, both_backends, httpx_client, pair_device
 from tests.test_receive_results import Pi
 from tests.test_start_test import create_job, scan_token
 
@@ -31,6 +31,8 @@ async def server_url(app_instance) -> AsyncIterator[str]:
     """The test app on a real port; app_instance has its own artifact folder."""
     # The simulated Pi polls far faster than a real one.
     app_instance.state.settings = replace(app_instance.state.settings, rate_limit_enabled=False)
+    # "localhost" here and 127.0.0.1 for the fake bucket: two host names, as in production,
+    # so a client drops its token when the server sends it to the bucket.
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -43,7 +45,7 @@ async def server_url(app_instance) -> AsyncIterator[str]:
             assert not task.done(), "the server did not start"
             await asyncio.sleep(0.05)
     try:
-        yield f"http://127.0.0.1:{port}"
+        yield f"http://localhost:{port}"
     finally:
         server.should_exit = True
         await task
@@ -114,6 +116,7 @@ def _fail_the_first_saves(storage, monkeypatch: pytest.MonkeyPatch) -> list[str]
     return failed
 
 
+@both_backends
 @pytest.mark.asyncio
 async def test_full_run_from_start_testing_to_a_winner(
     app_instance, server_url: str, fixture_report: dict, tmp_path: Path,
@@ -121,7 +124,17 @@ async def test_full_run_from_start_testing_to_a_winner(
 ) -> None:
     # The real agent must treat 503 storage_unavailable as temporary and send again.
     failed_saves = _fail_the_first_saves(app_instance.state.storage, monkeypatch)
-    async with AsyncClient(base_url=server_url, timeout=60) as client:
+    sent: list[tuple[str, bool]] = []  # host, and whether a token went with the request
+
+    async def _record(request) -> None:
+        sent.append((request.url.host, "authorization" in request.headers))
+
+    async with httpx_client(
+        app_instance.state.settings,
+        base_url=server_url,
+        timeout=60,
+        event_hooks={"request": [_record]},
+    ) as client:
         device_id, device_token = await pair_device(client, "alice")
         # pair_device switches the signed-in user only for in-process clients.
         pi = Pi(client, device_id, device_token)
@@ -160,6 +173,9 @@ async def test_full_run_from_start_testing_to_a_winner(
                 download = await client.get(candidate["download_url"])
                 assert download.status_code == 200 and download.content
 
+    if app_instance.state.settings.storage_backend == "s3":
+        to_bucket = [with_token for host, with_token in sent if host == "127.0.0.1"]
+        assert to_bucket and not any(to_bucket)
     assert sorted(failed_saves) == [".npy", ".onnx"]
     keys = await app_instance.state.storage.list_keys()
     assert not [k for k in keys if k.endswith("inputs.npy")]

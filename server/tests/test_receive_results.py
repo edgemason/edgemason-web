@@ -8,11 +8,13 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Job
-from tests.conftest import pair_device, set_auth_user
+from tests.conftest import both_backends, pair_device, set_auth_user
 from tests.job_seed import auth, measurement
 from tests.test_start_test import create_job, scan_token
 
 GOOD = {"accuracy": "0.9", "accuracy_top5": "0.99", "accuracy_drop": "0.01"}
+
+pytestmark = both_backends
 
 
 class Computer:
@@ -155,8 +157,11 @@ async def test_inputs_can_be_replaced_while_no_model_has_arrived(client: AsyncCl
     assert await pi.download((await pi.take_work())["inputs_url"]) == b"second"
 
 
-def _files(app) -> list[str]:
-    return sorted(p.name for p in app.state.settings.artifact_dir.rglob("*") if p.is_file())
+async def _files(app) -> list[str]:
+    """Every file left anywhere: stored ones, and temporary ones on this machine's disk."""
+    local = [p for p in app.state.settings.artifact_dir.rglob("*") if p.is_file()]
+    stored = await app.state.storage.list_keys()
+    return sorted({p.name for p in local} | {key.rsplit("/", 1)[-1] for key in stored})
 
 
 async def _put_model_while(computer: Computer, during) -> Response:
@@ -193,7 +198,7 @@ async def test_u3_cancel_during_an_upload_leaves_no_file(client: AsyncClient, ap
     resp = await _put_model_while(computer, _cancel)
 
     assert (resp.status_code, resp.json()["error"]) == (409, "job_not_active")
-    assert _files(app_instance) == []  # the cancel also dropped the test images
+    assert await _files(app_instance) == []  # the cancel also dropped the test images
     job = await detail(client, computer)
     assert job["status"] == "cancelled"
     assert all(c["accuracy"] is None for c in job["candidates"])
@@ -212,13 +217,13 @@ async def test_u4_too_large_files_are_refused_and_leave_nothing(client: AsyncCli
     for size in (2000, 10_000):  # over the limit once streamed, and over it by its declared length
         resp = await computer.put_inputs(b"x" * size)
         assert (resp.status_code, resp.json()["error"]) == (413, "payload_too_large")
-    assert _files(app_instance) == []
+    assert await _files(app_instance) == []
 
     await computer.put_inputs()
     for size in (2000, 10_000):
         resp = await computer.put_model("fp32", b"x" * size)
         assert (resp.status_code, resp.json()["error"]) == (413, "payload_too_large")
-    assert _files(app_instance) == ["inputs.npy"]
+    assert await _files(app_instance) == ["inputs.npy"]
 
 
 @pytest.mark.asyncio
@@ -244,7 +249,7 @@ async def test_u4_impossible_numbers_are_refused(
     resp = await computer.put_model("fp32", **numbers)
 
     assert (resp.status_code, resp.json()["error"]) == (422, "invalid_accuracy")
-    assert _files(app_instance) == ["inputs.npy"]
+    assert await _files(app_instance) == ["inputs.npy"]
 
 
 @pytest.mark.asyncio
