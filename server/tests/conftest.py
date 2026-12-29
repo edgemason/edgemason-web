@@ -18,9 +18,22 @@ from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.main import create_app
 from app.ratelimit import InMemorySlidingWindow
+from tests.local_only import NotLocalDatabase, require_local_database
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENT_DIR = REPO_ROOT / "agent"
+
+
+def pytest_configure() -> None:
+    """Runs before any test or fixture, so nothing has reached the database yet."""
+    try:
+        require_local_database(get_settings().database_url)
+    except NotLocalDatabase as refusal:
+        pytest.exit(str(refusal), returncode=pytest.ExitCode.USAGE_ERROR)
+    # Never cloud storage, whatever the environment or server/.env says.
+    os.environ["STORAGE_BACKEND"] = "local"
+    for name in [n for n in os.environ if n.startswith("EDGEMASON_S3_")]:
+        del os.environ[name]
 
 
 def synthesize_fixture_report(fixture_name: str = "pi5-64-healthy") -> dict:
