@@ -5,7 +5,9 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Job, JobCandidate, User
+from app.storage import inputs_key
 from tests.conftest import pair_device
+from tests.job_seed import put_file
 
 
 @pytest.mark.asyncio
@@ -31,7 +33,8 @@ async def test_work_download_auth(client: AsyncClient, app_instance) -> None:
         job_dir.mkdir(parents=True, exist_ok=True)
         art_path = job_dir / "fp32.onnx"
         art_path.write_bytes(b"onnx-bytes")
-        (job_dir / "inputs.npy").write_bytes(b"images")
+        await db.refresh(job)
+        await put_file(app_instance, inputs_key(job), b"images")
 
         cand = JobCandidate(
             job_id=job.id,

@@ -3,11 +3,10 @@ import hashlib
 import json
 import logging
 import math
-from pathlib import Path
 import re
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -443,9 +442,10 @@ async def get_job_detail(
 async def download_candidate(
     job_id: int,
     candidate_id: int,
+    request: Request,
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
 
     row = (
         await db.execute(
@@ -461,15 +461,10 @@ async def download_candidate(
     if row is None or not row.artifact_path:
         raise ProblemError(404, "candidate_not_found", "Candidate artifact not found")
 
-    path = Path(row.artifact_path)
-    if not path.exists():
+    storage = request.app.state.storage
+    if not await storage.exists(row.artifact_path):
         raise ProblemError(404, "candidate_not_found", "Candidate artifact file missing")
-
-    return FileResponse(
-        path=path,
-        media_type="application/octet-stream",
-        filename=f"{row.recipe}.onnx",
-    )
+    return storage.download_response(row.artifact_path, f"{row.recipe}.onnx")
 
 
 @router.post("/{job_id}/cancel")
@@ -497,6 +492,6 @@ async def cancel_job(
         cands = (
             await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
         ).scalars().all()
-        job_ended(request.app.state.settings.artifact_dir, job, cands)
+        await job_ended(request.app.state.storage, job, cands)
 
     return {"id": job.id, "status": job.status}

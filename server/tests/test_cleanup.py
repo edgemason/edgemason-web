@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import os
+import re
 import time
 
 from httpx import ASGITransport, AsyncClient
@@ -14,15 +15,22 @@ from app import cleanup
 from app.cleanup import run_cleanup, run_cleanup_loop
 from app.main import create_app
 from app.models import Job, JobCandidate
-from tests.job_seed import auth, measurement
+from app.storage import StorageUnavailable, inputs_key
+from tests.job_seed import auth, measurement, put_file
 from tests.test_receive_results import Computer, Pi, detail, start_test
 from tests.test_start_test import create_job, job_payload
 
 OTHER_RECIPES = ["int8_k1", "int8_k2", "int8_k4", "int8_full"]
 
 
-def inputs_file(app, job_id: int):
-    return app.state.settings.artifact_dir / str(job_id) / "inputs.npy"
+async def job_files(app, job_id: int) -> list[str]:
+    """The names of the job's files; a model's random part is left out."""
+    keys = await app.state.storage.list_keys(f"{job_id}-")
+    return sorted(re.sub(r"-[0-9a-f]{8}\.onnx$", ".onnx", key.split("/", 1)[1]) for key in keys)
+
+
+async def has_inputs(app, job_id: int) -> bool:
+    return "inputs.npy" in await job_files(app, job_id)
 
 
 async def deliver_fp32_only(computer: Computer) -> None:
@@ -53,12 +61,12 @@ async def test_r1_a_measured_job_drops_the_images_and_keeps_the_models(
     computer, pi = await start_test(client)
     await deliver_fp32_only(computer)
     work = await pi.take_work()
-    assert inputs_file(app_instance, computer.job_id).exists()
+    assert await has_inputs(app_instance, computer.job_id)
 
     await pi.report(work, p50_ms=latency_ms)
 
     assert (await detail(client, computer))["status"] == outcome
-    assert not inputs_file(app_instance, computer.job_id).exists()
+    assert not await has_inputs(app_instance, computer.job_id)
     await assert_downloadable(client, computer, {"fp32": b"the model"})
     assert [(e["job_id"], e["reason"]) for e in capture_json_logs.events("job_files_deleted")] == [
         (computer.job_id, "job_ended")
@@ -72,7 +80,7 @@ async def test_r1_a_job_the_computer_fails_drops_the_images(client: AsyncClient,
 
     await computer.fail("corrupt image")
 
-    assert not inputs_file(app_instance, computer.job_id).exists()
+    assert not await has_inputs(app_instance, computer.job_id)
 
 
 @pytest.mark.asyncio
@@ -84,7 +92,7 @@ async def test_r1_a_job_ending_on_a_skip_drops_the_images(client: AsyncClient, a
         await computer.outcome(recipe)
 
     assert (await detail(client, computer))["status"] == "failed"
-    assert not inputs_file(app_instance, computer.job_id).exists()
+    assert not await has_inputs(app_instance, computer.job_id)
 
 
 @pytest.mark.asyncio
@@ -98,12 +106,12 @@ async def test_r1_a_cancelled_job_drops_the_images_and_keeps_measured_models(
 
     await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
 
-    assert not inputs_file(app_instance, computer.job_id).exists()
+    assert not await has_inputs(app_instance, computer.job_id)
     await assert_downloadable(client, computer, {"fp32": b"the model"})
 
 
 async def clean(app) -> None:
-    await run_cleanup(app.state.session_maker, app.state.settings.artifact_dir)
+    await run_cleanup(app.state.session_maker, app.state.storage, app.state.settings.artifact_dir)
 
 
 async def age(app, job_id: int, *, created: timedelta | None = None, finished: timedelta | None = None) -> None:
@@ -117,11 +125,6 @@ async def age(app, job_id: int, *, created: timedelta | None = None, finished: t
     async with app.state.session_maker() as db:
         await db.execute(update(Job).where(Job.id == job_id).values(**values))
         await db.commit()
-
-
-def job_files(app, job_id: int) -> list[str]:
-    job_dir = app.state.settings.artifact_dir / str(job_id)
-    return sorted(str(p.relative_to(job_dir)) for p in job_dir.rglob("*"))
 
 
 async def cancelled_with_one_measured_and_one_unmeasured(
@@ -140,20 +143,24 @@ async def cancelled_with_one_measured_and_one_unmeasured(
 async def test_r2_an_old_job_keeps_its_details_results_and_measured_models(
     client: AsyncClient, app_instance
 ) -> None:
-    computer, _ = await cancelled_with_one_measured_and_one_unmeasured(client)
-    job_dir = app_instance.state.settings.artifact_dir / str(computer.job_id)
-    # Leftovers of the old server-side optimizer.
-    (job_dir / "_samples_cache").mkdir()
-    (job_dir / "_samples_cache" / "eval_tensors.npy").write_bytes(b"old")
-    (job_dir / "inputs.npy").write_bytes(b"left behind")
-    await age(app_instance, computer.job_id, created=timedelta(days=366), finished=timedelta(days=365))
+    computer, pi = await start_test(client)
+    await age(app_instance, computer.job_id, created=timedelta(days=366))
+    await computer.put_inputs()
+    await computer.put_model("fp32", b"measured")
+    await pi.report(await pi.take_work())
+    await computer.put_model("int8_k1", b"never measured")
+    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+    # As left behind by a delete that failed when the job ended.
+    (prefix,) = {k.split("/")[0] for k in await app_instance.state.storage.list_keys()}
+    await put_file(app_instance, f"{prefix}/inputs.npy", b"left behind")
+    await age(app_instance, computer.job_id, finished=timedelta(days=365))
     before = await detail(client, computer)
 
     await clean(app_instance)
 
     assert await detail(client, computer) == before
     await assert_downloadable(client, computer, {"fp32": b"measured"})
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx"]
 
 
 @pytest.mark.asyncio
@@ -164,12 +171,12 @@ async def test_r2_unmeasured_models_stay_for_a_day(
 
     await age(app_instance, computer.job_id, finished=timedelta(hours=23))
     await clean(app_instance)
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx", "int8_k1.onnx"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx", "int8_k1.onnx"]
 
     capture_json_logs.clear()
     await age(app_instance, computer.job_id, finished=timedelta(hours=25))
     await clean(app_instance)
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx"]
     assert [(e["job_id"], e["reason"]) for e in capture_json_logs.events("job_files_deleted")] == [
         (computer.job_id, "unmeasured")
     ]
@@ -200,13 +207,13 @@ async def test_r2_a_measurement_after_its_model_is_gone_is_refused(
 @pytest.mark.asyncio
 async def test_r2_a_running_job_is_left_alone(client: AsyncClient, app_instance) -> None:
     computer, _ = await start_test(client)
+    await age(app_instance, computer.job_id, created=timedelta(days=6))
     await computer.put_inputs()
     await computer.put_model("fp32")
-    await age(app_instance, computer.job_id, created=timedelta(days=6))
 
     await clean(app_instance)
 
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx", "inputs.npy"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx", "inputs.npy"]
 
 
 @pytest.mark.asyncio
@@ -215,14 +222,14 @@ async def test_r3_a_test_unfinished_after_7_days_is_closed_and_frees_its_slot(
 ) -> None:
     computer, pi = await start_test(client)
     device_id = pi.device_id
+    await age(app_instance, computer.job_id, created=timedelta(days=7, hours=1))
     await computer.put_inputs()
     await computer.put_model("fp32", b"measured")
     await pi.report(await pi.take_work())
     never_started = await create_job(client, device_id)
     refused = await client.post("/api/v1/jobs", json=job_payload(device_id))
     assert refused.json()["error"] == "too_many_active_jobs"
-    for job_id in (computer.job_id, never_started):
-        await age(app_instance, job_id, created=timedelta(days=7, hours=1))
+    await age(app_instance, never_started, created=timedelta(days=7, hours=1))
     capture_json_logs.clear()
 
     await clean(app_instance)
@@ -233,7 +240,7 @@ async def test_r3_a_test_unfinished_after_7_days_is_closed_and_frees_its_slot(
             "failed",
             "This test wasn't finished within 7 days.",
         )
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx"]
     await assert_downloadable(client, computer, {"fp32": b"measured"})
     await create_job(client, device_id)
     assert sorted(e["job_id"] for e in capture_json_logs.events("job_finished")) == [
@@ -270,40 +277,93 @@ async def test_r4_a_crash_between_commit_and_delete_is_finished_by_the_next_pass
 
     await clean(app_instance)
 
-    assert job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+    assert await job_files(app_instance, computer.job_id) == ["fp32.onnx"]
+
+
+async def stored(app) -> list[str]:
+    return sorted(await app.state.storage.list_keys())
 
 
 @pytest.mark.asyncio
-async def test_r4_a_folder_of_an_unknown_job_is_left_alone(
+async def test_r4_files_of_an_unknown_job_are_left_alone(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    unknown = app_instance.state.settings.artifact_dir / "999"
-    unknown.mkdir(parents=True)
-    (unknown / "fp32.onnx").write_bytes(b"someone's model")
-    (unknown / "inputs.npy").write_bytes(b"images")
+    for key in ("999-123/fp32-00000000.onnx", "999-123/inputs.npy"):
+        await put_file(app_instance, key, b"someone's")
 
     await clean(app_instance)
 
-    assert job_files(app_instance, 999) == ["fp32.onnx", "inputs.npy"]
+    assert await stored(app_instance) == ["999-123/fp32-00000000.onnx", "999-123/inputs.npy"]
     assert [e["job_id"] for e in capture_json_logs.events("cleanup_failed")] == [999]
 
 
 @pytest.mark.asyncio
-async def test_r4_one_failing_job_does_not_stop_the_others(
+async def test_files_of_the_same_job_id_from_another_database_are_left_alone(
     client: AsyncClient, app_instance, capture_json_logs
 ) -> None:
-    broken, pi = await start_test(client)
-    healthy = await create_job(client, pi.device_id)
-    for job_id in (broken.job_id, healthy):
-        await client.post(f"/api/v1/jobs/{job_id}/cancel")
-    artifact_dir = app_instance.state.settings.artifact_dir
-    (artifact_dir / str(broken.job_id) / "inputs.npy").mkdir(parents=True)  # cannot be unlinked
-    (artifact_dir / str(healthy)).mkdir(parents=True)
-    (artifact_dir / str(healthy) / "inputs.npy").write_bytes(b"images")
+    computer, _ = await cancelled_with_one_measured_and_one_unmeasured(client)
+    foreign = [f"{computer.job_id}-123/fp32-00000000.onnx", f"{computer.job_id}-123/inputs.npy"]
+    for key in foreign:
+        await put_file(app_instance, key, b"theirs")
+    await age(app_instance, computer.job_id, finished=timedelta(days=2))
 
     await clean(app_instance)
 
-    assert job_files(app_instance, healthy) == []
+    left = await stored(app_instance)
+    assert [k for k in left if k.startswith(f"{computer.job_id}-123/")] == foreign
+    assert len(left) == 3  # theirs, and the measured model of this database
+    assert [e["job_id"] for e in capture_json_logs.events("cleanup_failed")] == [computer.job_id]
+
+
+@pytest.mark.asyncio
+async def test_r4_keys_in_any_other_form_are_left_alone(
+    client: AsyncClient, app_instance, capture_json_logs
+) -> None:
+    computer, _ = await start_test(client)
+    await client.post(f"/api/v1/jobs/{computer.job_id}/cancel")
+    await age(app_instance, computer.job_id, finished=timedelta(days=2))
+    others = sorted(
+        [
+            f"{computer.job_id}/fp32.onnx",  # a folder from before this layout
+            f"{computer.job_id}/inputs.npy",
+            f"0{computer.job_id}-123/inputs.npy",
+            f"{computer.job_id}-123x/inputs.npy",
+            "check/object",
+        ]
+    )
+    for key in others:
+        await put_file(app_instance, key, b"x")
+
+    await clean(app_instance)
+
+    assert await stored(app_instance) == others
+    assert capture_json_logs.events("cleanup_failed") == []
+
+
+@pytest.mark.asyncio
+async def test_r4_one_failing_job_does_not_stop_the_others(
+    client: AsyncClient, app_instance, capture_json_logs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken, pi = await start_test(client)
+    healthy = await create_job(client, pi.device_id)
+    storage = app_instance.state.storage
+    for job_id in (broken.job_id, healthy):
+        await client.post(f"/api/v1/jobs/{job_id}/cancel")
+        async with app_instance.state.session_maker() as db:
+            job = await db.get(Job, job_id)
+        await put_file(app_instance, inputs_key(job), b"images")
+    real_delete = storage.delete
+
+    async def _delete(keys: list[str]) -> None:
+        if any(k.startswith(f"{broken.job_id}-") for k in keys):
+            raise StorageUnavailable()
+        await real_delete(keys)
+
+    monkeypatch.setattr(storage, "delete", _delete)
+
+    await clean(app_instance)
+
+    assert await job_files(app_instance, healthy) == []
     assert [e["job_id"] for e in capture_json_logs.events("cleanup_failed")] == [broken.job_id]
 
 
@@ -362,7 +422,9 @@ async def test_the_cleanup_repeats_every_hour_and_survives_a_failed_pass(
 
     monkeypatch.setattr(cleanup.asyncio, "sleep", _no_wait)
     task = asyncio.create_task(
-        run_cleanup_loop(_database_down, app_instance.state.settings.artifact_dir)
+        run_cleanup_loop(
+            _database_down, app_instance.state.storage, app_instance.state.settings.artifact_dir
+        )
     )
     while len(pauses) < 2:
         await real_sleep(0.01)

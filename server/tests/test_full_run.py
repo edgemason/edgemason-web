@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 import uvicorn
 
+from app.storage import StorageUnavailable
 from tests.conftest import AGENT_DIR, pair_device
 from tests.test_receive_results import Pi
 from tests.test_start_test import create_job, scan_token
@@ -97,10 +98,29 @@ async def _measure_until(pi: Pi, done: asyncio.Task) -> list[str]:
         await asyncio.sleep(0.2)
 
 
+def _fail_the_first_saves(storage, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The first save of the images and of one model fails. Returns the names that failed."""
+    real_save = storage.save
+    failed: list[str] = []
+
+    async def _save(src_path: Path, key: str) -> None:
+        kind = Path(key).suffix
+        if kind not in failed:
+            failed.append(kind)
+            raise StorageUnavailable()
+        await real_save(src_path, key)
+
+    monkeypatch.setattr(storage, "save", _save)
+    return failed
+
+
 @pytest.mark.asyncio
 async def test_full_run_from_start_testing_to_a_winner(
-    app_instance, server_url: str, fixture_report: dict, tmp_path: Path
+    app_instance, server_url: str, fixture_report: dict, tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The real agent must treat 503 storage_unavailable as temporary and send again.
+    failed_saves = _fail_the_first_saves(app_instance.state.storage, monkeypatch)
     async with AsyncClient(base_url=server_url, timeout=60) as client:
         device_id, device_token = await pair_device(client, "alice")
         # pair_device switches the signed-in user only for in-process clients.
@@ -140,7 +160,10 @@ async def test_full_run_from_start_testing_to_a_winner(
                 download = await client.get(candidate["download_url"])
                 assert download.status_code == 200 and download.content
 
-    job_dir = app_instance.state.settings.artifact_dir / str(job_id)
-    assert not (job_dir / "inputs.npy").exists()
+    assert sorted(failed_saves) == [".npy", ".onnx"]
+    keys = await app_instance.state.storage.list_keys()
+    assert not [k for k in keys if k.endswith("inputs.npy")]
+    # Every model that was saved is one a candidate names: the failures left nothing.
+    assert len(keys) == len([c for c in job["candidates"] if c["status"] == "completed"])
     jobs_folder = tmp_path / "home" / ".local" / "share" / "edgemason" / "jobs"
     assert list(jobs_folder.iterdir()) == []

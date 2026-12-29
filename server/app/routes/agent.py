@@ -26,7 +26,14 @@ from app.jobs.rank import (
 )
 from app.jobs.state import ACTIVE_JOB_STATUSES, is_scan_complete, mark_failed
 from app.security import hash_scan_token
-from app.storage import move_to_job_dir, safe_unlink, stream_upload_to_tmp
+from app.storage import (
+    LocalStorage,
+    StorageUnavailable,
+    inputs_key,
+    model_key,
+    safe_unlink,
+    stream_upload_to_tmp,
+)
 
 router = APIRouter(prefix="/api/v1/agent/jobs", tags=["agent"])
 logger = logging.getLogger(__name__)
@@ -113,7 +120,7 @@ async def get_scan_job(job_id: int, request: Request, db: AsyncSession = Depends
         "ram_available_mb": await _device_ram_available_mb(db, job.device_id),
         "max_model_bytes": cfg.max_model_upload_bytes,
         "max_inputs_bytes": cfg.max_inputs_upload_bytes,
-        "inputs_uploaded": (cfg.artifact_dir / str(job.id) / "inputs.npy").exists(),
+        "inputs_uploaded": await request.app.state.storage.exists(inputs_key(job)),
         "candidates": [
             {"recipe": c.recipe, "status": c.status, "uploaded": c.artifact_path is not None}
             for c in candidates
@@ -121,10 +128,6 @@ async def get_scan_job(job_id: int, request: Request, db: AsyncSession = Depends
     }
     await db.commit()
     return response
-
-
-def _inputs_path(request: Request, job: Job) -> Path:
-    return request.app.state.settings.artifact_dir / str(job.id) / "inputs.npy"
 
 
 def _mark_running(job: Job) -> bool:
@@ -194,7 +197,7 @@ def _number(fields: dict, name: str, low: float, high: float) -> float:
 async def put_inputs(job_id: int, request: Request, db: AsyncSession = Depends(get_db)) -> dict:
     """The test images the Pi runs. Fixed once a model has arrived."""
     job = await _resolve_scan_job(request, db, job_id)
-    fixed = any(c.artifact_path is not None for c in await _job_candidates(db, job.id))
+    fixed = await _has_model(db, job.id)
     await db.commit()  # no lock and no connection held while the file arrives
     if fixed:
         return {"stored": False}
@@ -202,14 +205,30 @@ async def put_inputs(job_id: int, request: Request, db: AsyncSession = Depends(g
     cfg = request.app.state.settings
     tmp_path, _, _ = await _receive_file(request, cfg.max_inputs_upload_bytes, ".npy")
     try:
-        job = await _resolve_scan_job(request, db, job_id, lock=True)
-        stored = not any(c.artifact_path is not None for c in await _job_candidates(db, job.id))
+        job = await _resolve_scan_job(request, db, job_id)  # cancelled meanwhile?
+        stored = not await _has_model(db, job.id)
+        await db.commit()  # nor while it is stored
         if stored:
-            move_to_job_dir(cfg.artifact_dir, job.id, tmp_path, "inputs.npy")
-        await db.commit()
+            # One fixed key per job, so a refusal below must not delete it: what is
+            # stored may be another request's. Cleanup removes it when the job ends.
+            await request.app.state.storage.save(tmp_path, inputs_key(job))
+            await _resolve_scan_job(request, db, job_id, lock=True)
+            stored = not await _has_model(db, job_id)
+            await db.commit()
     finally:
         safe_unlink(tmp_path)
     return {"stored": stored}
+
+
+async def _has_model(db: AsyncSession, job_id: int) -> bool:
+    return any(c.artifact_path is not None for c in await _job_candidates(db, job_id))
+
+
+async def _drop_unused(storage: LocalStorage, key: str) -> None:
+    try:
+        await storage.delete([key])
+    except StorageUnavailable:
+        pass  # logged by the storage; a leftover is harmless, cleanup removes it
 
 
 def _is_open(candidate: JobCandidate) -> bool:
@@ -225,8 +244,9 @@ async def put_candidate(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """A built model with its accuracy. Sending it again changes nothing."""
+    storage = request.app.state.storage
     job = await _resolve_scan_job(request, db, job_id)
-    if not _inputs_path(request, job).exists():
+    if not await storage.exists(inputs_key(job)):
         raise ProblemError(409, "inputs_missing", "Upload the test images first")
     open_now = any(c.recipe == recipe and _is_open(c) for c in await _job_candidates(db, job.id))
     await db.commit()  # no lock and no connection held while the file arrives
@@ -240,18 +260,27 @@ async def put_candidate(
         top5 = _number(fields, "accuracy_top5", 0, 1) if "accuracy_top5" in fields else None
         drop = _number(fields, "accuracy_drop", -1, 1)
 
-        job = await _resolve_scan_job(request, db, job_id, lock=True)  # cancelled meanwhile?
-        candidates = await _job_candidates(db, job.id)
-        cand = next((c for c in candidates if c.recipe == recipe), None)
-        if cand is None or not _is_open(cand):
+        # Stored before the job is locked: a large file must not hold a transaction open.
+        key = model_key(job, recipe)
+        await storage.save(tmp_path, key)
+        referenced = False
+        try:
+            job = await _resolve_scan_job(request, db, job_id, lock=True)  # cancelled meanwhile?
+            candidates = await _job_candidates(db, job.id)
+            cand = next((c for c in candidates if c.recipe == recipe), None)
+            if cand is None or not _is_open(cand):
+                await db.commit()
+                return {"stored": False}
+            cand.artifact_path = key
+            cand.accuracy, cand.accuracy_top5, cand.accuracy_drop = accuracy, top5, drop
+            first = _mark_running(job)
+            completed = is_scan_complete(candidates)
             await db.commit()
-            return {"stored": False}
-        path = move_to_job_dir(cfg.artifact_dir, job.id, tmp_path, f"{recipe}.onnx")
-        cand.artifact_path = str(path)
-        cand.accuracy, cand.accuracy_top5, cand.accuracy_drop = accuracy, top5, drop
-        first = _mark_running(job)
-        completed = is_scan_complete(candidates)
-        await db.commit()
+            referenced = True
+        finally:
+            if not referenced:
+                await db.rollback()  # let go of the lock before going to the storage
+                await _drop_unused(storage, key)
     finally:
         safe_unlink(tmp_path)
 
@@ -303,7 +332,7 @@ async def report_outcome(
     if completed:
         _log_scan_completed(job)
     if finished:
-        job_ended(request.app.state.settings.artifact_dir, job, candidates)
+        await job_ended(request.app.state.storage, job, candidates)
     return {"stored": True}
 
 
@@ -319,7 +348,7 @@ async def fail_job(
     mark_failed(job, body.reason)
     candidates = await _job_candidates(db, job.id)
     await db.commit()
-    job_ended(request.app.state.settings.artifact_dir, job, candidates)
+    await job_ended(request.app.state.storage, job, candidates)
     return {"id": job.id, "status": job.status}
 
 
