@@ -1,10 +1,9 @@
 from datetime import UTC, datetime
 import logging
-from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +19,7 @@ from app.jobs.rank import finalize_if_done
 from app.jobs.state import ACTIVE_JOB_STATUSES
 from app.routes.reports import _extract_bearer_token
 from app.security import hash_device_token
+from app.storage import Storage, download_if_stored, inputs_key
 
 router = APIRouter(prefix="/api/v1", tags=["work"])
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ MAX_CANDIDATE_RETRIES = 3  # first run + 3 retries = 4 attempts max before skipp
 
 
 async def _recover_dead_candidates(
-    db: AsyncSession, device_id: int, now: datetime, artifact_dir: Path
+    db: AsyncSession, device_id: int, now: datetime, storage: Storage
 ) -> None:
     job_ids = list(
         (
@@ -139,7 +139,7 @@ async def _recover_dead_candidates(
     for ev_name, msg, fields in events_to_log:
         log_event(logger, logging.WARNING, ev_name, msg, **fields)
     for fin_job, fin_cands in finished_to_log:
-        job_ended(artifact_dir, fin_job, fin_cands)
+        await job_ended(storage, fin_job, fin_cands)
 
 
 class MeasurementRequest(BaseModel):
@@ -217,7 +217,7 @@ async def fetch_work(
     now = datetime.now(UTC)
     device.last_seen_at = now
     device.agent_version = reported_version(request.headers)
-    await _recover_dead_candidates(db, device.id, now, cfg.artifact_dir)
+    await _recover_dead_candidates(db, device.id, now, request.app.state.storage)
 
     stmt = (
         select(JobCandidate, Job)
@@ -262,7 +262,7 @@ async def download_work_artifact(
     candidate_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     await _resolve_device_job(request, db, job_id)
     cand = (
         await db.execute(
@@ -274,13 +274,12 @@ async def download_work_artifact(
     ).scalar_one_or_none()
     if cand is None or not cand.artifact_path:
         raise ProblemError(404, "candidate_not_found", "Candidate artifact not found")
-    path = Path(cand.artifact_path)
-    if not path.exists():
-        raise ProblemError(404, "candidate_not_found", "Candidate artifact file missing")
-    return FileResponse(
-        path=path,
-        media_type="application/octet-stream",
-        filename=f"{cand.recipe}.onnx",
+    await db.commit()  # no transaction held while the storage answers
+    return await download_if_stored(
+        request.app.state.storage,
+        cand.artifact_path,
+        f"{cand.recipe}.onnx",
+        missing=ProblemError(404, "candidate_not_found", "Candidate artifact file missing"),
     )
 
 
@@ -289,16 +288,14 @@ async def download_work_inputs(
     job_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
-    await _resolve_device_job(request, db, job_id)
-    artifact_dir = request.app.state.settings.artifact_dir
-    inputs_path = artifact_dir / str(job_id) / "inputs.npy"
-    if not inputs_path.exists():
-        raise ProblemError(404, "inputs_not_found", "Test images for this job are not on the server")
-    return FileResponse(
-        path=inputs_path,
-        media_type="application/octet-stream",
-        filename="inputs.npy",
+) -> Response:
+    _, job = await _resolve_device_job(request, db, job_id)
+    await db.commit()  # no transaction held while the storage answers
+    return await download_if_stored(
+        request.app.state.storage,
+        inputs_key(job),
+        "inputs.npy",
+        missing=ProblemError(404, "inputs_not_found", "Test images for this job are not on the server"),
     )
 
 
@@ -352,5 +349,5 @@ async def upload_measurement(
 
     await db.commit()
     if became_final:
-        job_ended(request.app.state.settings.artifact_dir, locked_job, all_cands)
+        await job_ended(request.app.state.storage, locked_job, all_cands)
     return JSONResponse(status_code=202, content={"stored": True})

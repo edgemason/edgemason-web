@@ -6,11 +6,38 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import uuid
 
-from httpx import ASGITransport, AsyncClient
+import boto3
+from httpx import ASGITransport, AsyncClient, AsyncHTTPTransport
+from moto.server import ThreadedMotoServer
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
+
+from tests.database_guard import (
+    APP_URL_KEPT,
+    ENV_TEST_FILE,
+    NoTestDatabase,
+    app_database_urls,
+    choose_test_database,
+    require_test_database,
+)
+
+# Everything here runs before the app is imported, which reads server/.env: that file
+# may name the real bucket and the real database.
+os.environ["STORAGE_BACKEND"] = "local"
+try:
+    _test_url = choose_test_database(os.environ, ENV_TEST_FILE)
+    require_test_database(_test_url, app_database_urls())
+    _refusal = None
+except NoTestDatabase as refusal:
+    # An address that leads nowhere, until pytest_configure stops the run.
+    _test_url, _refusal = "postgresql+asyncpg://nobody@127.0.0.1:1/none", str(refusal)
+os.environ.setdefault(APP_URL_KEPT, os.environ.get("DATABASE_URL", ""))
+os.environ["DATABASE_URL"] = _test_url
+if _refusal is None:
+    os.environ["TEST_DATABASE_URL"] = _test_url
 
 from app.auth import current_user
 from app.auth.upsert import upsert_user
@@ -21,6 +48,25 @@ from app.ratelimit import InMemorySlidingWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 AGENT_DIR = REPO_ROOT / "agent"
+# For tests of job files: once on this machine's disk, once in a bucket (moto's server).
+both_backends = pytest.mark.parametrize("storage_backend", ["local", "s3"], indirect=True)
+# Made up: they open nothing but the fake bucket.
+FAKE_S3 = {
+    "s3_region": "us-east-1",
+    "s3_access_key_id": "made-up-key-id",
+    "s3_secret_access_key": "made-up-secret",
+}
+
+
+def pytest_configure() -> None:
+    """Runs before any test or fixture, so nothing has reached the database yet."""
+    if _refusal:
+        pytest.exit(_refusal, returncode=pytest.ExitCode.USAGE_ERROR)
+    # Never cloud storage, whatever the environment or server/.env says.
+    os.environ["STORAGE_BACKEND"] = "local"
+    for name in [n for n in os.environ if n.startswith(("EDGEMASON_S3_", "AWS_"))]:
+        del os.environ[name]
+    os.environ["AWS_CONFIG_FILE"] = os.environ["AWS_SHARED_CREDENTIALS_FILE"] = os.devnull
 
 
 def synthesize_fixture_report(fixture_name: str = "pi5-64-healthy") -> dict:
@@ -70,8 +116,41 @@ def set_auth_user(app, handle: str | None) -> None:
     app.dependency_overrides[current_user] = _override
 
 
+@pytest.fixture(scope="session")
+def fake_s3():
+    """The address of a fake S3 service on this machine."""
+    logging.getLogger("werkzeug").setLevel(logging.ERROR)
+    server = ThreadedMotoServer(ip_address="127.0.0.1", port=0, verbose=False)
+    server.start()
+    try:
+        yield f"http://127.0.0.1:{server.get_host_and_port()[1]}"
+    finally:
+        server.stop()
+
+
+@pytest.fixture
+def storage_backend(request) -> str:
+    return getattr(request, "param", "local")
+
+
+def _bucket_settings(endpoint: str) -> dict:
+    """A new empty bucket, and the settings that point the app at it."""
+    bucket = f"test-{uuid.uuid4().hex}"
+    boto3.client(
+        "s3",
+        endpoint_url=endpoint,
+        region_name=FAKE_S3["s3_region"],
+        aws_access_key_id=FAKE_S3["s3_access_key_id"],
+        aws_secret_access_key=FAKE_S3["s3_secret_access_key"],
+    ).create_bucket(Bucket=bucket)
+    return {"storage_backend": "s3", "s3_endpoint_url": endpoint, "s3_bucket": bucket, **FAKE_S3}
+
+
 @pytest_asyncio.fixture
-async def app_instance(tmp_path: Path):
+async def app_instance(tmp_path: Path, storage_backend: str, request):
+    bucket_settings = (
+        _bucket_settings(request.getfixturevalue("fake_s3")) if storage_backend == "s3" else {}
+    )
     base_settings = get_settings()
     settings = Settings(
         database_url=base_settings.database_url,
@@ -81,6 +160,7 @@ async def app_instance(tmp_path: Path):
         clerk_secret_key=base_settings.clerk_secret_key or "test_secret_placeholder",
         clerk_publishable_key=base_settings.clerk_publishable_key or "test_publishable_placeholder",
         clerk_frontend_api=base_settings.clerk_frontend_api or "https://example.clerk.accounts.dev",
+        **bucket_settings,
     )
     app = create_app(settings, start_cleanup=False)
     engine, session_maker = create_engine_and_sessionmaker(settings.database_url)
@@ -109,8 +189,19 @@ async def app_instance(tmp_path: Path):
 @pytest_asyncio.fixture
 async def client(app_instance) -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(app=app_instance)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
+    settings = app_instance.state.settings
+    async with httpx_client(settings, transport=transport, base_url="http://testserver") as ac:
         yield ac
+
+
+def httpx_client(settings: Settings, **kwargs) -> AsyncClient:
+    """A client that downloads as the browser and the Pi do, following the server to the bucket."""
+    if settings.storage_backend == "s3":
+        # The app's own transport cannot reach the bucket, so that address gets a real one.
+        kwargs.update(
+            mounts={settings.s3_endpoint_url: AsyncHTTPTransport()}, follow_redirects=True
+        )
+    return AsyncClient(**kwargs)
 
 
 class FakeClock:

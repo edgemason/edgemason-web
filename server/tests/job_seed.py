@@ -6,6 +6,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.models import Device, Job, JobCandidate
+from app.storage import inputs_key, model_key
 from tests.conftest import pair_device
 
 RECIPES = ["fp32", "int8_k1", "int8_k2", "int8_k4", "int8_full"]
@@ -26,6 +27,14 @@ def measurement(status: str = "completed") -> dict:
 
 def auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+async def put_file(app, key: str, data: bytes) -> None:
+    """Put a file in storage as the server would."""
+    path = app.state.settings.artifact_dir / "tmp" / "seed"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    await app.state.storage.save(path, key)
 
 
 async def seed_job(
@@ -57,16 +66,14 @@ async def seed_job(
         )
         db.add(job)
         await db.flush()
-        job_dir = app.state.settings.artifact_dir / str(job.id)
-        job_dir.mkdir(parents=True, exist_ok=True)
-        (job_dir / "inputs.npy").write_bytes(b"inputs")
+        await db.refresh(job)  # the file keys carry the creation time the database chose
+        await put_file(app, inputs_key(job), b"inputs")
         cands = []
         for recipe, state in zip(RECIPES, states):
             cand = JobCandidate(job_id=job.id, recipe=recipe, status="pending")
             if state in ("waiting", "on_pi", "completed"):
-                path = job_dir / f"{recipe}.onnx"
-                path.write_bytes(b"model")
-                cand.artifact_path = str(path)
+                cand.artifact_path = model_key(job, recipe)
+                await put_file(app, cand.artifact_path, b"model")
                 cand.accuracy = 0.9
                 cand.accuracy_drop = 0.0
             if state == "on_pi":

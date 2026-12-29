@@ -8,6 +8,7 @@ from httpx import AsyncClient
 import pytest
 
 from app.config import get_settings
+from app.main import create_app
 from tests.conftest import pair_device
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -220,3 +221,60 @@ def test_s8_every_env_var_documented_and_vice_versa() -> None:
     extra_web = web_example_vars - (web_code_vars | _ALLOWED_CLERK_WEB_ENV)
     assert missing_web == set(), f"Web env vars missing from web/.env.example: {missing_web}"
     assert extra_web == set(), f"Unknown env vars in web/.env.example: {extra_web}"
+
+
+_S3_ENV = {
+    "EDGEMASON_S3_ENDPOINT_URL": "http://127.0.0.1:1",
+    "EDGEMASON_S3_BUCKET": "a-bucket",
+    "EDGEMASON_S3_REGION": "us-east-1",
+    "EDGEMASON_S3_ACCESS_KEY_ID": "made-up-key-id",
+    "EDGEMASON_S3_SECRET_ACCESS_KEY": "made-up-secret",
+}
+
+
+def _set_s3(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STORAGE_BACKEND", "s3")
+    for name, value in _S3_ENV.items():
+        monkeypatch.setenv(name, value)
+
+
+@pytest.mark.parametrize("value", [None, "", "local", " Local "])
+def test_job_files_are_local_unless_set_otherwise(
+    monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    if value is not None:
+        monkeypatch.setenv("STORAGE_BACKEND", value)
+
+    assert get_settings().storage_backend == "local"
+
+
+def test_an_unknown_storage_backend_stops_startup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("STORAGE_BACKEND", "s4")
+
+    with pytest.raises(ValueError, match="STORAGE_BACKEND"):
+        create_app()
+
+
+@pytest.mark.parametrize("missing", sorted(_S3_ENV))
+def test_s3_with_a_missing_setting_stops_startup_and_names_it(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    _set_s3(monkeypatch)
+    monkeypatch.setenv(missing, "  ")
+
+    with pytest.raises(ValueError) as refusal:
+        create_app()
+
+    assert missing in str(refusal.value)
+    assert "made-up-secret" not in str(refusal.value)
+
+
+def test_the_s3_secret_is_not_in_the_printed_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    _set_s3(monkeypatch)
+
+    cfg = get_settings()
+
+    assert cfg.s3_bucket == "a-bucket"
+    for printed in (str(cfg), repr(cfg)):
+        assert "made-up-secret" not in printed

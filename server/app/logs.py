@@ -121,6 +121,10 @@ def setup_logging(settings: Any) -> None:
     root.addHandler(handler)
     root.setLevel(level)
 
+    # At DEBUG these write out signed requests and links: the key ID and the signature.
+    for name in ("botocore", "boto3", "s3transfer", "urllib3"):
+        logging.getLogger(name).setLevel(max(level, logging.INFO))
+
     for name in ("uvicorn", "uvicorn.error"):
         uv_logger = logging.getLogger(name)
         uv_logger.handlers.clear()

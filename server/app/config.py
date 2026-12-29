@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from ipaddress import IPv4Network, IPv6Network, ip_network
 import logging
 import math
@@ -70,6 +70,26 @@ class Settings:
     unfinished_job_days: int = 7
     log_format: str = "json"
     log_level: str = "INFO"
+    storage_backend: str = "local"  # or "s3", which needs every s3_ setting
+    s3_endpoint_url: str = ""
+    s3_bucket: str = ""
+    s3_region: str = ""
+    s3_access_key_id: str = field(default="", repr=False)
+    s3_secret_access_key: str = field(default="", repr=False)
+
+    def __post_init__(self) -> None:
+        """A server that could not keep job files must not start."""
+        if self.storage_backend not in ("local", "s3"):
+            raise ValueError("STORAGE_BACKEND must be 'local' or 's3'")
+        if self.storage_backend == "s3":
+            # Each s3_ field comes from the setting EDGEMASON_<its name>.
+            missing = [
+                f"EDGEMASON_{f.name.upper()}"
+                for f in fields(self)
+                if f.name.startswith("s3_") and not getattr(self, f.name)
+            ]
+            if missing:
+                raise ValueError(f"STORAGE_BACKEND=s3 also needs {', '.join(missing)}")
 
     def __str__(self) -> str:
         return (
@@ -337,4 +357,10 @@ def get_settings() -> Settings:
             ("DEBUG", "INFO", "WARNING", "ERROR"),
             "INFO",
         ),
+        storage_backend=os.environ.get("STORAGE_BACKEND", "").strip().lower() or "local",
+        s3_endpoint_url=os.environ.get("EDGEMASON_S3_ENDPOINT_URL", "").strip(),
+        s3_bucket=os.environ.get("EDGEMASON_S3_BUCKET", "").strip(),
+        s3_region=os.environ.get("EDGEMASON_S3_REGION", "").strip(),
+        s3_access_key_id=os.environ.get("EDGEMASON_S3_ACCESS_KEY_ID", "").strip(),
+        s3_secret_access_key=os.environ.get("EDGEMASON_S3_SECRET_ACCESS_KEY", "").strip(),
     )

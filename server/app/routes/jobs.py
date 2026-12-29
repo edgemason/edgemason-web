@@ -3,11 +3,10 @@ import hashlib
 import json
 import logging
 import math
-from pathlib import Path
 import re
 
-from fastapi import APIRouter, Depends, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,6 +22,7 @@ from app.models import Device, Job, JobCandidate, User
 from app.jobs.rank import MENU, PROGRESS_STAGES_BEFORE_CANDIDATES
 from app.jobs.state import ACTIVE_JOB_STATUSES, is_scan_complete
 from app.security import generate_scan_token, hash_scan_token
+from app.storage import download_if_stored
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
@@ -443,9 +443,10 @@ async def get_job_detail(
 async def download_candidate(
     job_id: int,
     candidate_id: int,
+    request: Request,
     user: CurrentUser,
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
 
     row = (
         await db.execute(
@@ -461,14 +462,12 @@ async def download_candidate(
     if row is None or not row.artifact_path:
         raise ProblemError(404, "candidate_not_found", "Candidate artifact not found")
 
-    path = Path(row.artifact_path)
-    if not path.exists():
-        raise ProblemError(404, "candidate_not_found", "Candidate artifact file missing")
-
-    return FileResponse(
-        path=path,
-        media_type="application/octet-stream",
-        filename=f"{row.recipe}.onnx",
+    await db.commit()  # no transaction held while the storage answers
+    return await download_if_stored(
+        request.app.state.storage,
+        row.artifact_path,
+        f"{row.recipe}.onnx",
+        missing=ProblemError(404, "candidate_not_found", "Candidate artifact file missing"),
     )
 
 
@@ -497,6 +496,6 @@ async def cancel_job(
         cands = (
             await db.execute(select(JobCandidate).where(JobCandidate.job_id == job.id))
         ).scalars().all()
-        job_ended(request.app.state.settings.artifact_dir, job, cands)
+        await job_ended(request.app.state.storage, job, cands)
 
     return {"id": job.id, "status": job.status}
