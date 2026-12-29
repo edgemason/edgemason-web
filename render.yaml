@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: edgemason-server
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: server
+    buildCommand: uv sync --locked
+    startCommand: uv run alembic upgrade head && uv run uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /livez
+    autoDeployTrigger: commit
+    envVars:
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: ARTIFACT_DIR
+        value: ./artifacts
+      - key: EDGEMASON_LOG_FORMAT
+        value: json
+      - key: DATABASE_URL
+        sync: false
+      - key: WEB_BASE_URL
+        sync: false
+      - key: EDGEMASON_S3_ENDPOINT_URL
+        sync: false
+      - key: EDGEMASON_S3_BUCKET
+        sync: false
+      - key: EDGEMASON_S3_REGION
+        sync: false
+      - key: EDGEMASON_S3_ACCESS_KEY_ID
+        sync: false
+      - key: EDGEMASON_S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_FRONTEND_API
+        sync: false
+      - key: CLERK_AUTHORIZED_PARTIES
+        sync: false
