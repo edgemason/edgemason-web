@@ -257,6 +257,45 @@ It writes the private key to that file (readable only by you, not encrypted) and
 
 If the draft differs, don't publish it: either your checkout or Go version is not the tag's, or the files on GitHub were changed.
 
+## Job File Storage
+
+Models and test images are kept in one of two places, chosen by `STORAGE_BACKEND`:
+
+| | `local` (default) | `s3` |
+|---|---|---|
+| Files are | under `ARTIFACT_DIR` on the server's disk | in a bucket of an S3-compatible service, such as Neon Object Storage |
+| Downloads by the Pi and the browser | come from the server | are redirected to a signed link, valid for 1 hour, and come straight from the bucket |
+| Needs | a disk that survives restarts | the five `EDGEMASON_S3_*` settings below, and a bucket that already exists |
+
+Use `local` on your laptop. Use `s3` on a host that wipes its disk on restart. `ARTIFACT_DIR` is needed with both: an upload is received into it, checked, and then stored.
+
+Changing `STORAGE_BACKEND` moves nothing: files already saved are not copied, so their downloads stop working until you change it back.
+
+### Using a bucket
+
+1. Create a bucket, and an access key that may read, write, list and delete in it.
+2. Fill in the settings in `server/.env` (or the repository's `.env`):
+   ```bash
+   STORAGE_BACKEND=s3
+   EDGEMASON_S3_ENDPOINT_URL=https://<your-storage-endpoint>
+   EDGEMASON_S3_BUCKET=<bucket name>
+   EDGEMASON_S3_REGION=<region>
+   EDGEMASON_S3_ACCESS_KEY_ID=<key id>
+   EDGEMASON_S3_SECRET_ACCESS_KEY=<secret key>
+   ```
+   The server refuses to start if one is missing, and names it.
+3. Check the connection, from the repository folder:
+   ```bash
+   cd server && uv run python -m app.check_storage
+   ```
+   It uploads, downloads by a signed link, lists and deletes one small object under `check/`. It needs no database and no running server, prints no keys or links, and tries the bucket even while `STORAGE_BACKEND` is still `local`. Success is four `ok` lines. Otherwise it names the step that failed and the reason, and exits with status 1.
+
+### Neon Free limits
+
+- 5 GB of storage and 5 GB of network transfer per project per month ([plans](https://neon.com/docs/introduction/plans)). The transfer is shared with Postgres, and every download by a Pi or a browser counts against it.
+- Bucket lifecycle rules are not enforced ([compatibility](https://neon.com/docs/storage/s3-compatibility)). EdgeMason does not rely on them: the server's own cleanup deletes files.
+- If Neon is also your database, point frequent health checks at [`/livez`](#health-checks).
+
 ## What the Server Keeps
 
 - **Never uploaded:** your dataset.
@@ -270,17 +309,13 @@ If the draft differs, don't publish it: either your checkout or Go version is no
 
 A cleanup task does the server part when the server starts and then every hour.
 
-### What the first cleanup deletes
+### Files from earlier versions
 
-On a server that already has data, the first run:
+Stored files are named by job ID and the time the job was created: `<job id>-<created>/<file>`. Cleanup touches nothing else, so job folders from earlier versions (`artifacts/<job id>/`) are left as they are, and with `local` storage their models stay downloadable. Delete what you no longer need by hand.
 
-- deletes `inputs.npy` from every finished test;
-- in the folder of every test that finished more than 1 day ago, keeps **only the model files of measured (`completed`) candidates**. Everything else in it goes: the uploaded `input.onnx`, a leftover `dataset.zip`, `_samples_cache`, and unmeasured models;
-- deletes temporary uploads older than `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS`, which includes unused uploads from the old upload form.
+Cleanup does delete temporary uploads older than `EDGEMASON_UNUSED_UPLOAD_TTL_HOURS`, which includes unused uploads from the old upload form. The migration marks every test that was still `pending` or `running` as `failed`, because it has to be started again.
 
-Results and downloadable models stay. The migration also marks every test that was still `pending` or `running` as `failed`, because it has to be started again.
-
-> **Warning — one `ARTIFACT_DIR` belongs to one database.** Job folders are named by job ID. If you point a server at a different or reset database, its job IDs can overlap with old folders, and the cleanup or a new upload can **delete or overwrite models** that belong to the old database. A folder whose ID is not in the database at all is left alone and logged as `cleanup_failed`, but an overlapping ID cannot be told apart. Use a new, empty `ARTIFACT_DIR` with a new database.
+The creation time keeps databases that share an `ARTIFACT_DIR` or a bucket from deleting or replacing each other's files. Files of a job that is not in the server's database are left alone and logged as `cleanup_failed`.
 
 ### Upgrading a development database
 
@@ -295,8 +330,8 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
 - The first installation is not checked against the release signature; it relies on HTTPS and the SHA-256 checksum.
 - On Linux with xdg-utils 1.1 (Ubuntu 24.04) and no full desktop environment, **Open EdgeMason** does nothing if your home folder has a space in its path.
 - A path with spaces or other special characters is quoted in the Windows (`"<path>" scan "%1"`) and macOS (`quoted form of`) link registrations. The install test installs into paths without spaces; the self-update test also opens a link to an agent under a home folder with a space (with `gio` on Linux).
-- Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch disk space on the host.
-- Files are on the server's local disk. A host that wipes its disk on restart loses every saved model, so permanent downloads need a persistent disk or object storage.
+- Storage only grows, by about 2× the model size per finished test (roughly 200 MB for a 100 MB model). Watch the space on the disk or in the bucket.
+- With `local` storage, a host that wipes its disk on restart loses every saved model. Use a persistent disk or [`s3` storage](#job-file-storage).
 - Windows and macOS support is tested only by CI (build, install, link registration and agent tests), not yet on a real machine; the file windows there have never been opened by hand.
 
 ## Configuration Reference
@@ -311,7 +346,13 @@ If your database has run the unmerged `feat/crash-recovery` branch, first run `u
 |---|---|---|
 | `DATABASE_URL` | `postgresql+asyncpg://edgemason:edgemason@localhost:5433/edgemason` | PostgreSQL async connection string |
 | `CAPABILITY_SCHEMA_PATH` | *(blank → built-in)* | Path to capability report JSON schema |
-| `ARTIFACT_DIR` | `./artifacts` | Directory for job files (uploaded models and test images) |
+| `ARTIFACT_DIR` | `./artifacts` | Directory for job files with `local` storage; with `s3`, only for uploads in progress |
+| `STORAGE_BACKEND` | `local` | Where job files are kept: `local` or `s3` (see [Job File Storage](#job-file-storage)) |
+| `EDGEMASON_S3_ENDPOINT_URL` | *(empty)* | Address of the S3-compatible service (path-style); needed with `s3` |
+| `EDGEMASON_S3_BUCKET` | *(empty)* | Bucket name; needed with `s3` |
+| `EDGEMASON_S3_REGION` | *(empty)* | Bucket region; needed with `s3` |
+| `EDGEMASON_S3_ACCESS_KEY_ID` | *(empty)* | Access key ID; needed with `s3` |
+| `EDGEMASON_S3_SECRET_ACCESS_KEY` | *(empty)* | Secret access key; needed with `s3` |
 | `WEB_BASE_URL` | `http://localhost:3000` | Web app URL printed as `<WEB_BASE_URL>/pair` by `pair` |
 | `CLERK_SECRET_KEY` | *(empty)* | Clerk backend secret key |
 | `CLERK_PUBLISHABLE_KEY` | *(empty)* | Clerk publishable key |
@@ -381,7 +422,7 @@ GitHub Actions CI runs the server, pipeline and agent tests (the agent ones on L
 - `GET /livez` — checks that the API process and the background cleanup task are alive (no DB query). The cleanup task is reported as `worker`.
 - `GET /healthz` — checks the worker **and** runs `SELECT 1` against Postgres (rate-limited to `EDGEMASON_RL_HEALTHZ_PER_MIN` per IP).
 
-When deploying, point auto-restart checks at `/livez` and uptime alerts at `/healthz`. Never auto-restart on `/healthz`, or a database outage will cause a restart loop that kills running jobs.
+When deploying, point auto-restart checks and any other frequent check at `/livez`, and uptime alerts at `/healthz`. Never auto-restart on `/healthz`, or a database outage will cause a restart loop that kills running jobs. With Neon Postgres, check `/healthz` only rarely: its query keeps the database awake and uses the free compute hours.
 
 ## Troubleshooting
 
