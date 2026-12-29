@@ -8,17 +8,18 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.cleanup import run_cleanup_loop
 from app.config import Settings, get_settings
 from app.db import create_engine_and_sessionmaker
 from app.errors import ProblemError, problem_error_handler, rate_limited
 from app.logs import log_event, request_id_var, setup_logging
 from app.ratelimit import InMemorySlidingWindow, check, client_ip, ip_key
-from app.routes import devices, jobs, pairing, reports, uploads, work
+from app.routes import agent, devices, jobs, pairing, reports, work
 from app.schema import load_report_validator
-from app.worker import run_worker_loop
+from app.storage import ensure_artifact_dirs
 
 
-def create_app(settings: Settings | None = None, start_worker: bool = True) -> FastAPI:
+def create_app(settings: Settings | None = None, start_cleanup: bool = True) -> FastAPI:
     cfg = settings or get_settings()
     setup_logging(cfg)
     http_logger = logging.getLogger("app.http")
@@ -26,32 +27,32 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine, session_maker = create_engine_and_sessionmaker(cfg.database_url)
-        wakeup = asyncio.Event()
         app.state.settings = cfg
         app.state.engine = engine
         app.state.session_maker = session_maker
         app.state.report_validator = load_report_validator(cfg.schema_path)
-        app.state.worker_wakeup = wakeup
-        worker_task = (
+        ensure_artifact_dirs(cfg.artifact_dir)
+        # The cleanup has the old optimizer worker's place, also in /livez and /healthz.
+        cleanup_task = (
             asyncio.create_task(
-                run_worker_loop(
+                run_cleanup_loop(
                     session_maker,
                     cfg.artifact_dir,
-                    wakeup,
-                    unused_upload_ttl_hours=cfg.unused_upload_ttl_hours,
+                    unfinished_job_days=cfg.unfinished_job_days,
+                    tmp_max_age_hours=cfg.unused_upload_ttl_hours,
                 )
             )
-            if start_worker
+            if start_cleanup
             else None
         )
-        app.state.worker_task = worker_task
+        app.state.cleanup_task = cleanup_task
         try:
             yield
         finally:
-            if worker_task is not None:
-                worker_task.cancel()
+            if cleanup_task is not None:
+                cleanup_task.cancel()
                 try:
-                    await worker_task
+                    await cleanup_task
                 except asyncio.CancelledError:
                     pass
             await engine.dispose()
@@ -59,14 +60,12 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     app = FastAPI(title="EdgeMason Server", lifespan=lifespan)
     app.state.settings = cfg
     app.state.rate_limiter = InMemorySlidingWindow(max_keys=cfg.rl_max_keys)
-    app.state.upload_inflight = {}
-    app.state.upload_inflight_lock = asyncio.Lock()
-    app.state.worker_task = None
+    app.state.cleanup_task = None
     app.state.worker_stopped_logged = False
     health_logger = logging.getLogger("app.health")
 
     def _worker_state() -> str:
-        task = getattr(app.state, "worker_task", None)
+        task = getattr(app.state, "cleanup_task", None)
         if task is None:
             return "disabled"
         if not task.done():
@@ -198,9 +197,9 @@ def create_app(settings: Settings | None = None, start_worker: bool = True) -> F
     app.include_router(pairing.router)
     app.include_router(reports.router)
     app.include_router(devices.router)
-    app.include_router(uploads.router)
     app.include_router(jobs.router)
     app.include_router(work.router)
+    app.include_router(agent.router)
     return app
 
 

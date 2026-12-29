@@ -1,4 +1,5 @@
 import { recipeName, skipText } from "@/lib/names";
+import { isComputerIdle } from "@/lib/scan";
 import type { JobDetail } from "@/lib/types";
 
 const BASE_STEPS = [
@@ -15,6 +16,8 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
     job.status === "no_fit" ||
     job.status === "failed" ||
     job.status === "cancelled";
+
+  const computerIdle = isComputerIdle(job.scan);
 
   return (
     <section>
@@ -56,7 +59,7 @@ export function PipelineRegister({ job }: { job: JobDetail }) {
                 markerTone = "text-mark font-medium";
                 labelTone = "text-ink";
               }
-            } else if (!isTerminal && job.progress_current + 1 === stepNum) {
+            } else if (!isTerminal && !computerIdle && job.progress_current + 1 === stepNum) {
               marker = "← measuring now";
               markerTone = "text-ink font-medium";
               labelTone = "text-ink font-medium";

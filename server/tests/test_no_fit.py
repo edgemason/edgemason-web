@@ -1,45 +1,23 @@
-from pathlib import Path
-
 from httpx import AsyncClient
 import pytest
 
-from app.optimizer.runner import run_job
-from tests.conftest import pair_device
-
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+from tests.job_seed import auth, measurement, seed_job
 
 
 @pytest.mark.asyncio
 async def test_no_fit_preserves_candidates_and_notes_limit(client: AsyncClient, app_instance) -> None:
-    device_id, _ = await pair_device(client, "alice")
+    device_id, token, job_id, _ = await seed_job(client, app_instance, ["waiting"] * 5)
 
-    m_resp = await client.post(
-        "/api/v1/uploads/model",
-        files={"file": ("toy_cifar.onnx", (FIXTURES_DIR / "toy_cifar.onnx").read_bytes(), "application/octet-stream")},
-    )
-    d_resp = await client.post(
-        "/api/v1/uploads/dataset",
-        files={"file": ("toy_dataset.zip", (FIXTURES_DIR / "toy_dataset.zip").read_bytes(), "application/zip")},
-    )
-
-    job_resp = await client.post(
-        "/api/v1/jobs",
-        json={
-            "device_id": device_id,
-            "model_upload_id": m_resp.json()["upload_id"],
-            "dataset_upload_id": d_resp.json()["upload_id"],
-            "limit_latency_ms": 20,
-            "limit_memory_mb": 500,
-            "limit_accuracy_drop": -0.01,
-        },
-    )
-    assert job_resp.status_code == 201
-    job_id = job_resp.json()["job_id"]
-
-    await run_job(job_id, app_instance.state.session_maker, app_instance.state.settings.artifact_dir, await_device=False)
+    for _ in range(5):
+        work = (await client.get(f"/api/v1/devices/{device_id}/work", headers=auth(token))).json()
+        resp = await client.post(
+            f"/api/v1/jobs/{job_id}/candidates/{work['candidate_id']}/measurement",
+            json={**measurement(), "peak_memory_mb": 900.0},
+            headers=auth(token),
+        )
+        assert resp.status_code == 202
 
     detail = (await client.get(f"/api/v1/jobs/{job_id}")).json()
     assert detail["status"] == "no_fit"
-    assert "limit_accuracy_drop" in detail["progress_label"]
-    completed = [c for c in detail["candidates"] if c["status"] == "completed"]
-    assert len(completed) >= 3
+    assert "limit_memory_mb" in detail["progress_label"]
+    assert [c["status"] for c in detail["candidates"]] == ["completed"] * 5

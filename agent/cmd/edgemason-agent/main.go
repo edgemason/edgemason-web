@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
@@ -15,6 +16,19 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runOn(runtime.GOOS, args, stdout, stderr)
+}
+
+// runOn refuses the Raspberry Pi commands on other systems, where the agent is
+// only used to prepare models.
+func runOn(goos string, args []string, stdout, stderr io.Writer) int {
+	if goos != "linux" && len(args) > 0 {
+		switch args[0] {
+		case "doctor", "pair", "report", "setup", "work":
+			fmt.Fprintln(stderr, "This command only runs on a Raspberry Pi.")
+			return 2
+		}
+	}
 	return runWithSource(args, doctor.RealSource{}, stdout, stderr)
 }
 
@@ -53,6 +67,18 @@ func runWithSource(args []string, src doctor.Source, stdout, stderr io.Writer) (
 	case "setup":
 		return handleCommand(stderr, func() (int, error) {
 			return runSetup(args[1:], os.Stdin, stdout, stderr)
+		})
+	case "scan":
+		return handleCommand(stderr, func() (int, error) {
+			deps, err := defaultScanDeps()
+			if err != nil {
+				return 2, err
+			}
+			return runScan(args[1:], stdout, stderr, deps)
+		})
+	case "setup-scan":
+		return handleCommand(stderr, func() (int, error) {
+			return runSetupScan(args[1:], stdout, stderr, defaultSetupScanDeps(stdout, stderr))
 		})
 	case "work":
 		return handleCommand(stderr, func() (int, error) {

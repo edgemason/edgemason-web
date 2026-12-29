@@ -9,9 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/MayankDew08/edgemason-web/agent/internal/doctor"
 )
 
 func TestWorkLoopHappyPathAndRetry(t *testing.T) {
@@ -237,5 +240,131 @@ func TestA5MeasurementPost429RetriesAnd403Permanent(t *testing.T) {
 	)
 	if err403 == nil || calls403.Load() != 1 {
 		t.Fatalf("expected 403 to fail permanently without retry, got err=%v calls=%d", err403, calls403.Load())
+	}
+}
+
+// downloadServer hands out one fp32 candidate and answers its model download
+// with the statuses in failures before serving it.
+func downloadServer(t *testing.T, failures []int, tries *atomic.Int32, got *measurementPayload) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/devices/42/work":
+			_ = json.NewEncoder(w).Encode(workAssignment{
+				JobID: 9, CandidateID: 1, Recipe: "fp32", ArtifactURL: "/model", InputsURL: "/inputs", TimeoutS: 5,
+			})
+		case "/inputs":
+			_, _ = w.Write([]byte("NPYDATA"))
+		case "/model":
+			if n := int(tries.Add(1)); n <= len(failures) {
+				w.WriteHeader(failures[n-1])
+				return
+			}
+			_, _ = w.Write([]byte("ONNXDATA"))
+		default:
+			_ = json.NewDecoder(r.Body).Decode(got)
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+}
+
+func TestWorkRetriesAFailedDownload(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures []int
+		tries    int32
+		status   string
+	}{
+		{"server trouble passes", []int{503, 429}, 3, "completed"},
+		{"server trouble stays", []int{503, 503, 503}, 3, "failed"},
+		{"a refusal is final", []int{404}, 1, "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			t.Setenv("HOME", t.TempDir())
+			var tries atomic.Int32
+			var got measurementPayload
+			srv := downloadServer(t, tc.failures, &tries, &got)
+			defer srv.Close()
+			if err := saveConfig(agentConfig{ServerURL: srv.URL, DeviceToken: "tk_123", DeviceID: 42}); err != nil {
+				t.Fatal(err)
+			}
+			var stdout, stderr bytes.Buffer
+			runWorkLoop(context.Background(), &stdout, &stderr, workDeps{
+				httpClient: srv.Client(),
+				sleep:      func(time.Duration) {},
+				cacheDir:   t.TempDir(),
+				maxSteps:   1,
+				runBench: func(context.Context, string, string) ([]byte, error) {
+					return []byte(`{"p50_ms": 1, "p95_ms": 1, "peak_memory_mb": 1}`), nil
+				},
+			})
+			if tries.Load() != tc.tries || got.Status != tc.status {
+				t.Fatalf("tries = %d, status = %q; want %d, %q (stderr %q)", tries.Load(), got.Status, tc.tries, tc.status, stderr.String())
+			}
+		})
+	}
+}
+
+func TestSecondWorkIsRefused(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		polls.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := saveConfig(agentConfig{ServerURL: srv.URL, DeviceToken: "tk_123", DeviceID: 42}); err != nil {
+		t.Fatal(err)
+	}
+	pidPath := filepath.Join(t.TempDir(), "agent.pid")
+	deps := workDeps{httpClient: srv.Client(), pidPath: pidPath, maxSteps: 1}
+
+	var secondCode int
+	var secondErr bytes.Buffer
+	var pidWasKept bool
+	first := deps
+	// The second starts while the first is between two polls.
+	first.sleep = func(time.Duration) {
+		second := deps
+		second.sleep = func(time.Duration) {}
+		secondCode = runWorkLoop(context.Background(), io.Discard, &secondErr, second)
+		_, err := os.Stat(pidPath)
+		pidWasKept = err == nil
+	}
+	if code := runWorkLoop(context.Background(), io.Discard, io.Discard, first); code != 0 {
+		t.Fatalf("first code = %d", code)
+	}
+	if secondCode != 1 || !strings.Contains(secondErr.String(), "already running") || polls.Load() != 1 || !pidWasKept {
+		t.Fatalf("second code = %d, stderr = %q, polls = %d, pid kept = %v", secondCode, secondErr.String(), polls.Load(), pidWasKept)
+	}
+	// The lock goes with the first, so a later start works.
+	deps.sleep = func(time.Duration) {}
+	if code := runWorkLoop(context.Background(), io.Discard, io.Discard, deps); code != 0 {
+		t.Fatalf("restart code = %d", code)
+	}
+}
+
+func TestWorkPollNamesTheAgentVersion(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var version atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		version.Store(r.Header.Get("EdgeMason-Agent-Version"))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	if err := saveConfig(agentConfig{ServerURL: srv.URL, DeviceToken: "tk_123", DeviceID: 42}); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	deps := workDeps{httpClient: srv.Client(), sleep: func(time.Duration) {}, cacheDir: t.TempDir(), maxSteps: 1}
+	if code := runWorkLoop(context.Background(), &stdout, &stderr, deps); code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, stderr.String())
+	}
+
+	if got := version.Load(); got != doctor.AgentVersion {
+		t.Fatalf("version = %v", got)
 	}
 }

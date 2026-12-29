@@ -130,6 +130,15 @@ func runWork(args []string, stdout, stderr io.Writer, deps workDeps) (int, error
 	return runWorkLoop(ctx, stdout, stderr, deps), nil
 }
 
+// lockWork keeps to one work loop per pairing: the lock sits beside the config.
+func lockWork() (release func(), err error) {
+	config, err := configPath()
+	if err != nil {
+		return nil, err
+	}
+	return tryLock(filepath.Join(filepath.Dir(config), "work.lock"))
+}
+
 func writePIDFile(path string) error {
 	if path == "" {
 		return nil
@@ -159,6 +168,19 @@ func runWorkLoop(ctx context.Context, stdout, stderr io.Writer, deps workDeps) i
 		return 1
 	}
 
+	// The server takes a poll during a benchmark to mean the work was lost, so
+	// two loops for one device take each other's candidates.
+	release, err := lockWork()
+	if errors.Is(err, errLockHeld) {
+		fmt.Fprintln(stderr, "edgemason-agent work is already running for this device")
+		return 1
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "warning: could not check for another running copy: %v\n", err)
+	} else {
+		defer release()
+	}
+
 	if err := writePIDFile(deps.pidPath); err != nil {
 		fmt.Fprintf(stderr, "warning: could not write pid file %s: %v\n", deps.pidPath, err)
 	} else if deps.pidPath != "" {
@@ -186,6 +208,7 @@ func runWorkLoop(ctx context.Context, stdout, stderr io.Writer, deps workDeps) i
 			return 1
 		}
 		req.Header.Set("Authorization", "Bearer "+cfg.DeviceToken)
+		req.Header.Set(doctor.VersionHeader, doctor.AgentVersion)
 
 		resp, err := deps.httpClient.Do(req)
 		if err != nil {
@@ -265,14 +288,14 @@ func executeWorkItem(
 
 	inputsPath := filepath.Join(jobDir, "inputs.npy")
 	if _, err := os.Stat(inputsPath); os.IsNotExist(err) {
-		if err := downloadFile(ctx, deps.httpClient, resolveURL(serverURL, work.InputsURL), token, inputsPath); err != nil {
+		if err := downloadWithRetry(ctx, deps, resolveURL(serverURL, work.InputsURL), token, inputsPath); err != nil {
 			return measurementPayload{Status: "failed", FailureReason: classifyDownloadErr(err), Detail: err.Error()}
 		}
 	}
 
 	modelPath := filepath.Join(jobDir, work.Recipe+".onnx")
 	defer os.Remove(modelPath)
-	if err := downloadFile(ctx, deps.httpClient, resolveURL(serverURL, work.ArtifactURL), token, modelPath); err != nil {
+	if err := downloadWithRetry(ctx, deps, resolveURL(serverURL, work.ArtifactURL), token, modelPath); err != nil {
 		return measurementPayload{Status: "failed", FailureReason: classifyDownloadErr(err), Detail: err.Error()}
 	}
 
@@ -327,6 +350,39 @@ func resolveURL(base, pathOrURL string) string {
 	return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(pathOrURL, "/")
 }
 
+const downloadTries = 3
+
+// downloadStatus is a download the server answered with something but success.
+type downloadStatus int
+
+func (s downloadStatus) Error() string { return fmt.Sprintf("HTTP %d", int(s)) }
+
+// downloadWithRetry tries again after trouble that may pass, because the server
+// takes a reported failure as final.
+func downloadWithRetry(ctx context.Context, deps workDeps, url, token, dest string) error {
+	err := downloadFile(ctx, deps.httpClient, url, token, dest)
+	for wait, tries := 2*time.Second, 1; tries < downloadTries && ctx.Err() == nil && mayPass(err); wait, tries = 2*wait, tries+1 {
+		deps.sleep(wait)
+		err = downloadFile(ctx, deps.httpClient, url, token, dest)
+	}
+	return err
+}
+
+// mayPass is true for network trouble and a busy or failing server, not for a
+// refusal or for a problem with this computer's disk.
+func mayPass(err error) bool {
+	var status downloadStatus
+	var disk *os.PathError
+	var rename *os.LinkError
+	switch {
+	case err == nil, errors.As(err, &disk), errors.As(err, &rename):
+		return false
+	case errors.As(err, &status):
+		return status >= 500 || status == http.StatusTooManyRequests
+	}
+	return true
+}
+
 func downloadFile(ctx context.Context, client *http.Client, url, token, dest string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -339,7 +395,7 @@ func downloadFile(ctx context.Context, client *http.Client, url, token, dest str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
+		return downloadStatus(resp.StatusCode)
 	}
 	tmp := dest + ".tmp"
 	f, err := os.Create(tmp)

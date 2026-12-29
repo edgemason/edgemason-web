@@ -129,7 +129,7 @@ async def test_h6_stopped_worker_fails_healthz_and_livez_and_logs_once(
     except RuntimeError:
         pass
 
-    app_instance.state.worker_task = task
+    app_instance.state.cleanup_task = task
     capture_json_logs.clear()
 
     h1 = await client.get("/healthz")

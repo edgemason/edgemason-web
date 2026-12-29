@@ -50,9 +50,46 @@ jobs:
         working-directory: server
         run: uv run pytest
 
+  pipeline-tests:
+    name: Pipeline tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      - name: Test the scan pipeline
+        run: mise run pipeline:test
+
   agent-tests:
     name: Agent tests
     runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      # The link registration tests open a link with xdg-open and gio.
+      - name: Install link opening tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xdg-utils libglib2.0-bin
+
+      - name: Vet agent
+        run: mise run vet
+
+      - name: Test agent
+        run: mise run test
+
+  agent-tests-desktop:
+    name: Agent tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - macos-latest
     steps:
       - uses: actions/checkout@v7
 
@@ -73,20 +110,116 @@ jobs:
         arch:
           - arm64
           - armv6
+          - linux-amd64
+          - darwin-arm64
+          - windows-amd64
     steps:
       - uses: actions/checkout@v7
 
       - uses: jdx/mise-action@v5
 
       - name: Build agent (${{ matrix.arch }})
-        run: mise run build-${{ matrix.arch }}
-
-      - name: Verify ARM binary architecture
         run: |
-          out=$(file "agent/dist/edgemason-agent-${{ matrix.arch }}")
+          target="${{ matrix.arch }}"
+          case "$target" in arm64|armv6) target="linux-$target" ;; esac
+          mise exec -- bash agent/scripts/build.sh agent/dist "$target"
+
+      - name: Verify binary architecture
+        run: |
+          case "${{ matrix.arch }}" in
+            arm64) name=linux-arm64 want="ARM aarch64" ;;
+            armv6) name=linux-armv6 want="ELF 32-bit LSB executable, ARM" ;;
+            linux-amd64) name=linux-amd64 want="ELF 64-bit LSB executable, x86-64" ;;
+            darwin-arm64) name=darwin-arm64 want="Mach-O 64-bit.*arm64" ;;
+            windows-amd64) name=windows-amd64.exe want="PE32\+ executable.*x86-64" ;;
+          esac
+          out=$(file "agent/dist/edgemason-agent-$name")
           echo "$out"
-          if [ "${{ matrix.arch }}" = "arm64" ]; then
-            echo "$out" | grep -q "ARM aarch64"
-          else
-            echo "$out" | grep -q "ELF 32-bit LSB executable, ARM"
-          fi
+          echo "$out" | grep -qE "$want"
+
+  agent-release-package:
+    name: Agent release package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+
+      # Everything the release workflow and the signing do except GitHub itself,
+      # with a throwaway key.
+      - name: Package and sign a release for the current version
+        run: |
+          mise exec -- bash agent/scripts/release-key.sh -replace "$RUNNER_TEMP/release.key"
+          version=$(sed -n 's/.*AgentVersion *= *"\(.*\)".*/\1/p' agent/internal/doctor/facts.go)
+          mise exec -- bash agent/scripts/package-release.sh "agent-v$version" agent/dist/release
+          (cd agent && mise exec -- go run ./cmd/releasetool sign "$RUNNER_TEMP/release.key" dist/release/SHA256SUMS)
+          (cd agent && mise exec -- go run ./cmd/releasetool verify dist/release/SHA256SUMS)
+          cd agent/dist/release
+          sha256sum --check SHA256SUMS
+          ./edgemason-agent-linux-amd64 --version
+          ls -l
+
+      # Stand-ins for the agent, for the install test below.
+      - name: Build the link stand-ins
+        run: |
+          for goos in linux darwin windows; do
+            arch=amd64 ext=""
+            [ "$goos" != darwin ] || arch=arm64
+            [ "$goos" != windows ] || ext=.exe
+            (cd agent && CGO_ENABLED=0 GOOS="$goos" GOARCH="$arch" mise exec -- go build -o "dist/stubs/linkstub-$goos$ext" ./scripts/linkstub)
+          done
+
+      # An old agent and a newer signed release, for the self-update test below.
+      - name: Build the self-update fixtures
+        run: mise exec -- bash agent/scripts/update-fixtures.sh "$RUNNER_TEMP/release.key" agent/dist/update
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agent-install
+          path: |
+            agent/dist/release
+            agent/dist/stubs
+            agent/dist/update
+          retention-days: 1
+
+  # I1: the install command from a real release folder, then a real link.
+  # No mise here, so that setup-scan has to install uv itself.
+  agent-install:
+    name: Agent install (${{ matrix.os }})
+    needs: agent-release-package
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-15
+          - macos-26
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: agent-install
+          path: agent/dist
+
+      - name: Install, set up and open a link
+        if: runner.os != 'Windows'
+        run: bash agent/scripts/install-test.sh agent/dist
+
+      # Windows PowerShell 5.1, which every Windows has.
+      - name: Install, set up and open a link
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./agent/scripts/install-test.ps1 -Dist agent/dist
+
+      - name: Update itself, with a space in the home folder
+        if: runner.os != 'Windows'
+        run: bash agent/scripts/update-test.sh agent/dist
+
+      - name: Update itself, with a space in the home folder
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./agent/scripts/update-test.ps1 -Dist agent/dist

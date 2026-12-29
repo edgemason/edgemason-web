@@ -35,7 +35,8 @@ export function ResultsTable({ job }: { job: JobDetail }) {
               <th className="py-2.5 px-4 text-right font-normal">peak memory</th>
               <th className="py-2.5 px-4 text-right font-normal">top-1 accuracy</th>
               <th className="py-2.5 px-4 text-right font-normal">top-5 accuracy</th>
-              <th className="py-2.5 pl-4 text-right font-normal">vs. limit</th>
+              <th className="py-2.5 px-4 text-right font-normal">vs. limit</th>
+              <th className="py-2.5 pl-4 text-right font-normal">artifact</th>
             </tr>
           </thead>
           <tbody>
@@ -80,13 +81,22 @@ export function ResultsTable({ job }: { job: JobDetail }) {
                     {cand.accuracy_top5 !== null ? `${(cand.accuracy_top5 * 100).toFixed(2)}%` : "—"}
                   </td>
                   <td
-                    className={`py-3 pl-4 text-right text-[14px] ${
+                    className={`py-3 px-4 text-right text-[14px] ${
                       overLatency || overMemory || overAccDrop || cand.status === "failed"
                         ? "text-mark"
                         : "text-measure"
                     }`}
                   >
                     {verdict}
+                  </td>
+                  <td className="py-3 pl-4 text-right text-[14px]">
+                    {cand.download_url ? (
+                      <a href={cand.download_url} className="text-ink underline">
+                        Download
+                      </a>
+                    ) : (
+                      <span className="text-measure">—</span>
+                    )}
                   </td>
                 </tr>
               );
@@ -102,6 +112,7 @@ export function ResultsTable({ job }: { job: JobDetail }) {
               <td className="tabular-nums py-3 px-4 text-right">
                 drop &le; {(limits.accuracy_drop * 100).toFixed(2)}%
               </td>
+              <td className="py-3 px-4 text-right">—</td>
               <td className="py-3 px-4 text-right">—</td>
               <td className="py-3 pl-4 text-right">—</td>
             </tr>

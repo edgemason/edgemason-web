@@ -12,10 +12,12 @@ export function recipeName(recipe: string): string {
   return RECIPES[recipe] ?? recipe;
 }
 
+// "4 times" is MAX_CANDIDATE_RETRIES + 1 on the server; a server test compares them.
 export function skipText(reason: string | null): string {
   if (!reason) return "skipped";
   if (reason === "exceeds_device_ram") return "too big for this Pi's memory";
   if (reason === "no_quantizable_ops") return "no layer can be made INT8";
+  if (reason === "device_stopped_responding") return "your Pi stopped responding 4 times";
   if (reason.startsWith("op_not_quantizable")) {
     return `cannot be made INT8 (${reason.split(":")[1]?.trim() ?? "unsupported layer"})`;
   }

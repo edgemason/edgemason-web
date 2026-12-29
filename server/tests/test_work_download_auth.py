@@ -1,7 +1,6 @@
 from pathlib import Path
 
 from httpx import AsyncClient
-import numpy as np
 import pytest
 from sqlalchemy import select
 
@@ -32,7 +31,7 @@ async def test_work_download_auth(client: AsyncClient, app_instance) -> None:
         job_dir.mkdir(parents=True, exist_ok=True)
         art_path = job_dir / "fp32.onnx"
         art_path.write_bytes(b"onnx-bytes")
-        np.save(job_dir / "inputs.npy", np.zeros((2, 3, 32, 32), dtype=np.float32))
+        (job_dir / "inputs.npy").write_bytes(b"images")
 
         cand = JobCandidate(
             job_id=job.id,

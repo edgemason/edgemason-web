@@ -15,10 +15,10 @@ const STEPS: { title: string; text: ReactNode; tone: string; icon: ReactNode }[]
     ),
   },
   {
-    title: "Upload",
+    title: "Choose your files",
     text: (
       <>
-        Add your <code>.onnx</code> model and a <code>.zip</code> of example images.
+        Pick your <code>.onnx</code> model and a <code>.zip</code> of example images on your own computer.
       </>
     ),
     tone: "bg-[#f9dedc] stroke-[#b3261e]",

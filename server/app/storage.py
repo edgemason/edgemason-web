@@ -75,10 +75,6 @@ def move_to_job_dir(artifact_dir: Path, job_id: int, src_path: Path, dest_name: 
     return dest
 
 
-def job_artifact_path(artifact_dir: Path, job_id: int, filename: str) -> Path:
-    return artifact_dir / str(job_id) / filename
-
-
 def safe_unlink(path: Path | str | None) -> None:
     if path is None:
         return

@@ -3,13 +3,27 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { OutdatedAgents } from "@/components/outdated-agents";
 import { PipelineRegister } from "@/components/pipeline-register";
 import { ResultCharts } from "@/components/result-charts";
 import { ResultSummary } from "@/components/result-summary";
 import { ResultsTable } from "@/components/results-table";
-import { getJobDetail } from "@/lib/api";
-import type { JobDetail } from "@/lib/types";
+import { ScanNotice } from "@/components/scan-notice";
+import { openAgent } from "@/lib/agent";
+import { cancelJob, getJobDetail } from "@/lib/api";
+import type { DeviceAlert, JobDetail } from "@/lib/types";
 import { useAuthReady } from "@/lib/use-auth-ready";
+
+function alertMessage(alert: DeviceAlert): string {
+  if (alert.kind === "benchmark_silent") {
+    const mins = Math.max(1, Math.floor((alert.silent_for_s ?? 0) / 60));
+    return `Your Pi hasn't responded for ${mins} minutes. Check its power and network. If it comes back, the test continues automatically.`;
+  }
+  if (alert.silent_for_s === null) {
+    return "Your Pi hasn't connected yet. Start the EdgeMason agent on it.";
+  }
+  return "Your Pi looks offline, so this test is waiting. Check its power and network. The test starts automatically when it's back.";
+}
 
 export default function JobDetailPage() {
   const params = useParams<{ id: string }>();
@@ -17,6 +31,11 @@ export default function JobDetailPage() {
 
   const [job, setJob] = useState<JobDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cancelConfirm, setCancelConfirm] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const authReady = useAuthReady();
 
   useEffect(() => {
@@ -70,6 +89,41 @@ export default function JobDetailPage() {
 
   const finished = job.status !== "pending" && job.status !== "running";
 
+  const scanState = job.scan?.state;
+  const launchLabel =
+    scanState === "not_started"
+      ? "Open EdgeMason"
+      : scanState === "silent" || scanState === "link_expired"
+        ? "Start again"
+        : null;
+
+  async function handleOpen() {
+    setOpening(true);
+    setOpenError(null);
+    try {
+      await openAgent(jobId);
+    } catch (err) {
+      setOpenError(err instanceof Error ? err.message : "Failed to open EdgeMason");
+    } finally {
+      setOpening(false);
+    }
+  }
+
+  async function handleCancel() {
+    setCancelling(true);
+    setCancelError(null);
+    try {
+      await cancelJob(jobId);
+      const fresh = await getJobDetail(jobId);
+      setJob(fresh);
+      setCancelConfirm(false);
+    } catch (err) {
+      setCancelError(err instanceof Error ? err.message : "Failed to cancel test");
+    } finally {
+      setCancelling(false);
+    }
+  }
+
   return (
     <section className="mx-auto max-w-[920px]">
       <div className="text-center">
@@ -80,6 +134,66 @@ export default function JobDetailPage() {
           accuracy loss · Preprocessing: {job.preprocess_mode}
         </p>
       </div>
+
+      {job.device_alert && (
+        <div role="status" className="box mt-4 text-[14px] text-ink">
+          {alertMessage(job.device_alert)}
+        </div>
+      )}
+
+      {job.scan && <ScanNotice scan={job.scan} />}
+
+      <OutdatedAgents agents={job.outdated_agents} expected={job.expected_agent_version} />
+
+      {!finished && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+          {launchLabel && !cancelConfirm && (
+            <button type="button" disabled={opening} onClick={() => void handleOpen()} className="btn">
+              {opening ? "Opening…" : launchLabel}
+            </button>
+          )}
+          {!cancelConfirm ? (
+            <button
+              type="button"
+              onClick={() => {
+                setCancelConfirm(true);
+                setCancelError(null);
+              }}
+              className="btn-outline"
+            >
+              Cancel test
+            </button>
+          ) : (
+            <div className="box flex flex-wrap items-center justify-center gap-3 text-[14px]">
+              <span className="text-ink">
+                Cancel this test? Results measured so far are kept, but no best version is picked.
+                {scanState === "in_progress" && " Your computer stops within about a minute."}
+              </span>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => void handleCancel()}
+                className="btn-outline text-mark"
+              >
+                {cancelling ? "Cancelling…" : "Yes, cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={cancelling}
+                onClick={() => {
+                  setCancelConfirm(false);
+                  setCancelError(null);
+                }}
+                className="btn-outline"
+              >
+                Keep testing
+              </button>
+            </div>
+          )}
+          {openError && launchLabel && <span className="text-[13px] text-mark">{openError}</span>}
+          {cancelError && <span className="text-[13px] text-mark">{cancelError}</span>}
+        </div>
+      )}
 
       {job.note && <p className="mt-4 text-center text-[13px] text-measure">{job.note}</p>}
 
