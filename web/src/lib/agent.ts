@@ -5,7 +5,9 @@ const AGENT_VERSION = "0.1.0";
 const RELEASE = `https://github.com/edgemason/edgemason-web/releases/download/agent-v${AGENT_VERSION}`;
 
 // The agent talks to the API directly, not through this website's proxy.
-export const API_ORIGIN = (process.env.NEXT_PUBLIC_API_ORIGIN || "http://localhost:8000").replace(
+export const API_ORIGIN = (
+  process.env.NEXT_PUBLIC_API_ORIGIN || "https://edgemason-server-xk1d.onrender.com"
+).replace(
   /\/+$/,
   "",
 );
