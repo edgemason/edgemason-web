@@ -11,13 +11,23 @@ export function HeroScene({ children }: { children: ReactNode }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const tagRef = useRef<HTMLDivElement>(null);
   const loadingRef = useRef<HTMLDivElement>(null);
+  const hintRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!heroRef.current || !canvasRef.current || !tagRef.current || !loadingRef.current) return;
+    if (
+      !heroRef.current ||
+      !canvasRef.current ||
+      !tagRef.current ||
+      !loadingRef.current ||
+      !hintRef.current
+    ) {
+      return;
+    }
     const hero: HTMLElement = heroRef.current;
     const canvas: HTMLCanvasElement = canvasRef.current;
     const tag: HTMLDivElement = tagRef.current;
     const loading: HTMLDivElement = loadingRef.current;
+    const hint: HTMLDivElement = hintRef.current;
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -48,6 +58,17 @@ export function HeroScene({ children }: { children: ReactNode }) {
 
     const camera = new THREE.PerspectiveCamera(38, cachedSize.w / cachedSize.h, 0.1, 100);
     camera.position.set(3.1, 2.3, 3.6);
+
+    // Keep the board entirely in the right half of the hero, clear of the copy on the left.
+    // The view offset shifts what the camera shows instead of moving the scene, so orbiting and
+    // the "fits" tag (which projects through this camera) both stay correct.
+    function applyViewOffset() {
+      const { w, h } = cachedSize;
+      const shift = w >= 1024 ? 0.18 : w >= 640 ? 0.1 : 0;
+      if (shift === 0) camera.clearViewOffset();
+      else camera.setViewOffset(w, h, -shift * w, 0, w, h);
+    }
+    applyViewOffset();
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -303,7 +324,7 @@ export function HeroScene({ children }: { children: ReactNode }) {
     controls.maxDistance = 6.5;
     controls.minPolarAngle = Math.PI * 0.18;
     controls.maxPolarAngle = Math.PI * 0.49;
-    controls.autoRotate = !reduceMotion;
+    controls.autoRotate = false; // turned on when the intro swing below finishes
     controls.autoRotateSpeed = 0.55;
     // the canvas fills the hero section, so the mouse wheel must stay free for page scroll —
     // no zoom, no pan, orbit by drag only.
@@ -320,11 +341,31 @@ export function HeroScene({ children }: { children: ReactNode }) {
     }
     renderer.domElement.addEventListener("pointerdown", pauseAutoRotate);
 
+    // ---- a one-time swing on load, so it's obvious the scene can be turned ----
+    const INTRO_DUR = 1500;
+    const INTRO_SWING = 0.6; // radians
+    const introFrom = (() => {
+      const offset = new THREE.Vector3().copy(camera.position).sub(controls.target);
+      return new THREE.Spherical().setFromVector3(offset).theta;
+    })();
+    let introStart: number | null = null;
+    let introDone = reduceMotion;
+
+    let hintTimer: ReturnType<typeof setTimeout> | null = null;
+    function hideHint() {
+      if (hintTimer) clearTimeout(hintTimer);
+      hint.classList.remove("show");
+    }
+    if (!reduceMotion) {
+      hintTimer = setTimeout(() => hint.classList.add("show"), 700);
+    }
+    renderer.domElement.addEventListener("pointerdown", hideHint);
+
     function onResize() {
       cachedSize = { w: hero.clientWidth, h: hero.clientHeight };
       const { w, h } = cachedSize;
       camera.aspect = w / h;
-      camera.updateProjectionMatrix();
+      applyViewOffset();
       renderer.setSize(w, h);
     }
     window.addEventListener("resize", onResize);
@@ -352,6 +393,21 @@ export function HeroScene({ children }: { children: ReactNode }) {
         controls.update();
         renderer.render(scene, camera);
         return;
+      }
+
+      if (!introDone) {
+        if (introStart === null) introStart = now;
+        const t = Math.min(1, (now - introStart) / INTRO_DUR);
+        const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const offset = new THREE.Vector3().copy(camera.position).sub(controls.target);
+        const spherical = new THREE.Spherical().setFromVector3(offset);
+        spherical.theta = introFrom + INTRO_SWING * e;
+        offset.setFromSpherical(spherical);
+        camera.position.copy(controls.target).add(offset);
+        if (t >= 1) {
+          introDone = true;
+          controls.autoRotate = true;
+        }
       }
 
       if (phaseStart === null) phaseStart = now;
@@ -416,7 +472,9 @@ export function HeroScene({ children }: { children: ReactNode }) {
       observer.disconnect();
       window.removeEventListener("resize", onResize);
       renderer.domElement.removeEventListener("pointerdown", pauseAutoRotate);
+      renderer.domElement.removeEventListener("pointerdown", hideHint);
       if (idleTimer) clearTimeout(idleTimer);
+      if (hintTimer) clearTimeout(hintTimer);
       controls.dispose();
       renderer.dispose();
       [bgTexture, groundTexture].forEach((t) => t.dispose());
@@ -434,6 +492,9 @@ export function HeroScene({ children }: { children: ReactNode }) {
       <div className="hero-hud">{children}</div>
       <div ref={tagRef} className="hero-tag">
         fits
+      </div>
+      <div ref={hintRef} className="hero-hint" aria-hidden="true">
+        ↻ drag to turn
       </div>
       <div ref={loadingRef} className="hero-loading">
         loading scene…
