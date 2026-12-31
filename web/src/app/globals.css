@@ -382,15 +382,23 @@ summary:focus-visible {
   pointer-events: none;
 }
 .hero-panel {
+  position: relative;
   pointer-events: auto;
   max-width: 640px;
   padding: 0 6vw;
-  background: linear-gradient(
-    90deg,
-    rgba(238, 240, 236, 0.94) 0%,
-    rgba(238, 240, 236, 0.8) 55%,
-    rgba(238, 240, 236, 0) 100%
-  );
+}
+/* a soft feathered cloud behind the copy, so the text stays readable over the 3D scene
+   without a visible rectangle/box edge */
+.hero-panel::before {
+  content: "";
+  position: absolute;
+  inset: -48px -16px -48px -72px;
+  z-index: -1;
+  background: var(--color-paper);
+  opacity: 0.9;
+  filter: blur(36px);
+  border-radius: 48px;
+  pointer-events: none;
 }
 .hero-title {
   font-size: clamp(2.1rem, 4.2vw, 3.4rem);
