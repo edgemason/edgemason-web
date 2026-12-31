@@ -45,6 +45,18 @@ export const PI_UPDATE_COMMANDS = PI_BUILDS.map(({ system, build }) => ({
   command: piSteps(build, "edgemason-agent setup", "sudo systemctl restart edgemason-agent"),
 }));
 
+/** Checks that this device can run what a job needs, before pairing it. */
+export const DOCTOR_COMMAND = "edgemason-agent doctor";
+
+/** Pairs this device with the signed-in account; prints a code to enter on this page. */
+export const PAIR_COMMAND = `edgemason-agent pair --server ${API_ORIGIN}`;
+
+/** Sends this device's hardware details, once it's paired. */
+export const REPORT_COMMAND = "edgemason-agent report";
+
+/** Installs the agent as a background service and starts it. */
+export const SETUP_COMMAND = "edgemason-agent setup";
+
 /**
  * Gets a new token for the test and opens EdgeMason on this computer with it. The token replaces
  * the previous one, so only call this when the user asks. It is never stored or logged. The link
