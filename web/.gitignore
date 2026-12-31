@@ -5,3 +5,6 @@ next-env.d.ts
 
 # clerk configuration (can include secrets)
 /.clerk/
+
+# TypeScript incremental build cache
+*.tsbuildinfo

@@ -44,8 +44,8 @@ export function ResultSummary({ job }: { job: JobDetail }) {
 
   if (winner) {
     return (
-      <section className="mt-6 rounded-[28px] bg-[#eefaf1] p-6 text-center">
-        <p className="text-[14px] font-medium text-[#146c2e]">Best version for your Pi</p>
+      <section className="mt-6 rounded-[20px] border border-line bg-[#DCEFE3] p-6 text-center">
+        <p className="font-mono text-[12px] font-medium text-[#1F7A53]">Best version for your Pi</p>
         <h2 className="mt-1 text-[26px] leading-tight font-medium">{recipeName(winner.recipe)}</h2>
         {winner.recipe === "fp32" && (
           <p className="mt-1 text-[14px] text-measure">Your original model already meets all your limits.</p>
@@ -81,14 +81,14 @@ export function ResultSummary({ job }: { job: JobDetail }) {
     // While the computer isn't working, don't say a step is running.
     const idle = isComputerIdle(job.scan);
     return (
-      <section className="mt-6 rounded-[28px] bg-tint p-6 text-center" role="status">
+      <section className="box mt-6 text-center" role="status">
         <h2 className="text-[22px] font-medium">{idle ? "Not finished yet" : "Testing your model…"}</h2>
         {!idle && (
           <p className="mt-1 text-[14px] text-measure">{job.progress_label?.replace(/^building and measuring (\S+)$/, (_, code) => `testing ${recipeName(code)}`) ??
               "Waiting to start"}</p>
         )}
         <div
-          className="mx-auto mt-4 h-2.5 max-w-[480px] overflow-hidden rounded-full bg-[#d3e3fd]"
+          className="mx-auto mt-4 h-2.5 max-w-[480px] overflow-hidden rounded-full bg-[#DCEFE3]"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={job.progress_total}
@@ -113,7 +113,7 @@ export function ResultSummary({ job }: { job: JobDetail }) {
         : null;
 
   return (
-    <section className={`mt-6 rounded-[28px] p-6 text-center ${noFit ? "bg-[#ffefc9]" : "bg-[#f9dedc]"}`}>
+    <section className={`mt-6 rounded-[20px] border border-line p-6 text-center ${noFit ? "bg-[#F2E8C9]" : "bg-[#F4DBD4]"}`}>
       <h2 className="text-[22px] font-medium">
         {noFit ? "No version met all your limits" : job.status === "cancelled" ? "This test was cancelled" : "This test failed"}
       </h2>

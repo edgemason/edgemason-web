@@ -3,7 +3,7 @@ import { NewJobForm } from "@/components/new-job-form";
 
 export default function NewJobPage() {
   return (
-    <section className="mx-auto max-w-[680px]">
+    <section className="shell shell-narrow">
       <div className="text-center">
         <h1 className="page-title">Test a new model</h1>
         <p className="mt-2 text-[15px] text-measure">

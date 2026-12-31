@@ -125,7 +125,7 @@ export default function JobDetailPage() {
   }
 
   return (
-    <section className="mx-auto max-w-[920px]">
+    <section className="shell shell-mid">
       <div className="text-center">
         <h1 className="page-title">Test #{job.id}</h1>
         <p className="mt-2 text-[13px] leading-[1.6] text-measure">

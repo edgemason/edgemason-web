@@ -10,9 +10,9 @@ interface Metric {
 }
 
 // Emphasis, not a rainbow: the winner stands out, the rest stay grey, red means over a limit.
-const BEST = "#0b57d0";
-const OTHER = "#7c8da8";
-const OVER = "#b3261e";
+const BEST = "#1F7A53";
+const OTHER = "#9AA6A0";
+const OVER = "#A5341F";
 
 function missingText(c: JobCandidate): string {
   if (c.status === "skipped") return skipText(c.skip_reason);
