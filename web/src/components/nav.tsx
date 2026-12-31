@@ -48,8 +48,12 @@ export function Nav() {
 
       <Show when="signed-out">
         <nav aria-label="Primary" className="links">
-          <Link href="/welcome#how">How it works</Link>
-          <Link href="/welcome#install">Install</Link>
+          <Link href="/welcome#how" className="hidden sm:inline">
+            How it works
+          </Link>
+          <Link href="/welcome#install" className="hidden sm:inline">
+            Install
+          </Link>
           <Link href="/sign-in">Sign in</Link>
         </nav>
         <Link href="/sign-up" className="btn">
