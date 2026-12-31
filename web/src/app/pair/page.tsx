@@ -1,4 +1,4 @@
-import { CommandList } from "@/components/install-commands";
+import { CommandList, InstallCommands } from "@/components/install-commands";
 import { PairCodeForm } from "@/components/pair-code";
 import { PI_INSTALL_COMMANDS } from "@/lib/agent";
 
@@ -7,6 +7,26 @@ export default function PairPage() {
     <section className="mx-auto max-w-[560px]">
       <div className="text-center">
         <h1 className="page-title">Pair a device</h1>
+        <details className="group box mt-4 text-left">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[14px] font-medium text-ink [&::-webkit-details-marker]:hidden">
+            First time on this computer? Install the agent
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-5 w-5 shrink-0 transition-transform group-open:rotate-180"
+            >
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </summary>
+          <div className="mt-3 rounded-2xl bg-paper p-4 text-[14px] leading-[1.5] text-measure">
+            <InstallCommands />
+          </div>
+        </details>
         <details className="group box mt-4 text-left">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[14px] font-medium text-ink [&::-webkit-details-marker]:hidden">
             First time on this Pi? Install the agent
