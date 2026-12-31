@@ -1,10 +1,10 @@
 import { CommandList } from "@/components/install-commands";
 import { PairCodeForm } from "@/components/pair-code";
-import { PI_INSTALL_COMMANDS } from "@/lib/agent";
+import { API_ORIGIN, PI_INSTALL_COMMANDS } from "@/lib/agent";
 
 export default function PairPage() {
   return (
-    <section className="mx-auto max-w-[560px]">
+    <section className="shell shell-tight">
       <div className="text-center">
         <h1 className="page-title">Pair a device</h1>
         <details className="group box mt-4 text-left">
@@ -33,8 +33,8 @@ export default function PairPage() {
           </div>
         </details>
         <p className="mt-6 text-[15px] text-measure">Then pair the Pi with your account:</p>
-        <code className="mt-3 block overflow-x-auto rounded-2xl bg-tint px-4 py-3 text-[13px] text-ink">
-          edgemason-agent pair --server http://&lt;laptop-ip&gt;:8000
+        <code className="mt-3 block overflow-x-auto rounded-xl border border-line bg-ink px-4 py-3 font-mono text-[12.5px] text-[#D8F3E4] select-all">
+          edgemason-agent pair --server {API_ORIGIN}
         </code>
         <p className="mt-4 text-[15px] text-measure">Then type the code it shows:</p>
       </div>

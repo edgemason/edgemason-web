@@ -52,7 +52,7 @@ export default function DevicesPage() {
   }, [authReady]);
 
   return (
-    <section className="mx-auto max-w-[760px]">
+    <section className="shell shell-narrow">
       <div className="mb-6 flex flex-col items-center gap-3 text-center">
         <div>
           <h1 className="page-title">Devices</h1>

@@ -23,7 +23,7 @@ export function Blankslate({
     <div className="blankslate">
       <svg
         viewBox="0 0 24 24"
-        className="mx-auto h-14 w-14 rounded-full bg-[#d3e3fd] fill-none stroke-[#0b57d0] stroke-[1.6] p-3.5"
+        className="mx-auto h-14 w-14 rounded-full bg-[#DCEFE3] fill-none stroke-[#1F7A53] stroke-[1.6] p-3.5"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"

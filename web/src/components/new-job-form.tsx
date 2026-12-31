@@ -29,7 +29,7 @@ const PRESETS = [
 
 const CHOICE =
   "flex cursor-pointer items-start gap-3 rounded-2xl border border-rule bg-paper p-4 " +
-  "has-[:checked]:border-accent has-[:checked]:bg-[#e8f0fe] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent";
+  "has-[:checked]:border-accent has-[:checked]:bg-[#DCEFE3] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent";
 
 // A step without `done` can't be completed on this page, so it keeps its number.
 function Step({ n, title, done, children }: { n: number; title: string; done?: boolean; children: ReactNode }) {
@@ -39,7 +39,7 @@ function Step({ n, title, done, children }: { n: number; title: string; done?: b
         <span
           aria-hidden="true"
           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[15px] font-medium ${
-            done ? "bg-[#146c2e] text-paper" : "bg-[#d3e3fd] text-[#041e49]"
+            done ? "bg-accent text-paper" : "bg-[#DCEFE3] text-[#0B3A24]"
           }`}
         >
           {done ? "✓" : n}
@@ -200,7 +200,7 @@ export function NewJobForm() {
                 value={dev.id}
                 checked={deviceId === String(dev.id)}
                 onChange={(e) => setDeviceId(e.target.value)}
-                className="mt-1 accent-[#0b57d0]"
+                className="mt-1 accent-[#1F7A53]"
               />
               <span className="min-w-0">
                 <span className="block truncate text-[15px] font-medium text-ink">{dev.name}</span>
@@ -274,7 +274,7 @@ export function NewJobForm() {
                 value={mode.value}
                 checked={preprocessMode === mode.value}
                 onChange={() => setPreprocessMode(mode.value)}
-                className="mt-1 accent-[#0b57d0]"
+                className="mt-1 accent-[#1F7A53]"
               />
               <span>
                 <span className="block text-[15px] font-medium text-ink">{mode.name}</span>
@@ -325,7 +325,7 @@ export function NewJobForm() {
                   setLimitAccuracyDropPct(preset.drop);
                 }}
                 className={`cursor-pointer rounded-full border px-4 py-1.5 text-[14px] font-medium ${
-                  active ? "border-accent bg-[#c2e7ff] text-[#001d35]" : "border-rule bg-paper text-accent"
+                  active ? "border-accent bg-[#DCEFE3] text-ink" : "border-rule bg-paper text-accent"
                 }`}
               >
                 {preset.name}
