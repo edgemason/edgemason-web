@@ -311,6 +311,8 @@ summary:focus-visible {
     color: var(--color-ink);
     height: 34px;
     padding: 0 16px;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .topbar .btn:hover {
     background: #fff;
@@ -335,6 +337,14 @@ summary:focus-visible {
   @media (max-width: 640px) {
     .shell {
       padding: 96px 16px 56px;
+    }
+    .topbar {
+      gap: 12px;
+      padding: 8px 8px 8px 14px;
+      font-size: 13px;
+    }
+    .topbar .links {
+      gap: 14px;
     }
   }
 }
